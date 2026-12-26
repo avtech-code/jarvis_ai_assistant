@@ -1,11 +1,11 @@
-"""Step 5 tests: Bridge end to end."""
+"""Tests for the bridge layer."""
 
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import json
 import tempfile
-from pathlib import Path
 
 import pytest
 
@@ -13,8 +13,12 @@ from jarvis.bridge.server import BridgeServer, create_token_file
 from jarvis.bridge.messages import (
     ActionRequest,
     ActionResult,
-    parse_message,
+    ApprovalNeeded,
+    BridgeMessage,
     Hello,
+    LeaseRequest,
+    LeaseGranted,
+    parse_message,
 )
 from jarvis.agents.desktop import DesktopAgent, DesktopAction, ActionReply
 
@@ -53,9 +57,7 @@ async def test_bridge_server_starts_and_accepts_connection():
             import websockets
 
             async with websockets.connect("ws://127.0.0.1:8797") as ws:
-                await ws.send(
-                    json.dumps({"type": "hello", "token": token})
-                )
+                await ws.send(json.dumps({"type": "hello", "token": token}))
                 await ws.send(json.dumps({"type": "ping"}))
                 await asyncio.sleep(0.1)
         finally:
@@ -94,24 +96,27 @@ async def test_bridge_server_rejects_wrong_token():
 @pytest.mark.asyncio
 async def test_desktop_agent_denied_not_retried():
     """DesktopAgent denies and never retries the same action in another form."""
-    async def send_denied(a):
+    async def send_denied(action: DesktopAction) -> ActionReply:
         return ActionReply(status="denied", reason="action blocked by policy")
 
-    agent = DesktopAgent(send_fn=send_denied)
+    async def send_lease_request(task_id: str) -> bool:
+        return True
 
-    action = DesktopAction(task_id="t1", action_type="pay", payload={"amount": 100})
-    outcome, reason = await agent.execute_with_handling(action)
-    assert outcome == "denied"
+    agent = DesktopAgent(send_fn=send_denied, send_lease_request=send_lease_request)
+
+    result = await agent.send_action("pay", {"amount": 100})
+    assert result.status == "denied"
+    assert "blocked" in result.reason
 
     # Same action should be denied immediately without sending again
-    async def send_ok(a):
+    async def send_ok(action: DesktopAction) -> ActionReply:
         return ActionReply(status="ok", reason="should not be called")
 
-    agent2 = DesktopAgent(send_fn=send_ok)
+    agent2 = DesktopAgent(send_fn=send_ok, send_lease_request=send_lease_request)
     agent2.denied_actions.add("pay:{'amount': 100}")
-    outcome2, reason2 = await agent2.execute_with_handling(action)
-    assert outcome2 == "denied"
-    assert "previously denied" in reason2
+    result2 = await agent2.send_action("pay", {"amount": 100})
+    assert result2.status == "denied"
+    assert "previously denied" in result2.reason
 
 
 def test_action_request_and_result_message_roundtrip():

@@ -60,12 +60,17 @@ async def chat_loop() -> None:
 
     # ---- Desktop agent ----
     # Sends action requests to the body over the bridge and handles replies.
-    desktop_agent = DesktopAgent(
-        send_fn=lambda action: _send_desktop_action(bridge_server, action),
-        max_retries=2,
-    )
 
-    async def _send_desktop_action(action: DesktopAction) -> ActionReply:
+    async def send_lease_request(task_id: str) -> bool:
+        """Request a desktop lease from the body."""
+        reply = await bridge_server.send_request(
+            {"type": "lease_request", "task_id": task_id}, timeout=5.0
+        )
+        if reply is None:
+            return False
+        return reply.get("status") == "lease_granted"
+
+    async def send_desktop_action(action: DesktopAction) -> ActionReply:
         """Send an ActionRequest to the body and wait for ActionResult."""
         req = {
             "type": "action_request",
@@ -79,6 +84,12 @@ async def chat_loop() -> None:
         status = reply.get("status", "failed")
         reason = reply.get("reason", "no reason")
         return ActionReply(status=status, reason=reason)
+
+    desktop_agent = DesktopAgent(
+        send_fn=send_desktop_action,
+        send_lease_request=send_lease_request,
+        max_retries=2,
+    )
 
     desktop_tool_schema = {
         "description": "Perform a desktop action (click, type, key, read screen, open app). "

@@ -11,9 +11,9 @@ Handles every action_result status:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Callable, Awaitable
+from typing import Callable, Awaitable
 import asyncio
-import time
+import uuid
 
 
 @dataclass
@@ -34,73 +34,71 @@ class DesktopAction:
 
 
 class DesktopAgent:
-    """Sends action requests to the body and handles every reply type."""
+    """Sends desktop action requests over the bridge and handles every reply type."""
 
     def __init__(
         self,
         send_fn: Callable[[DesktopAction], Awaitable[ActionReply]],
+        send_lease_request: Callable[[str], Awaitable[bool]],
         max_retries: int = 2,
     ) -> None:
         self.send_fn = send_fn
+        self.send_lease_request = send_lease_request
         self.max_retries = max_retries
         self.denied_actions: set[str] = set()  # actions that were denied, never retry
 
-    async def send_action(self, action: DesktopAction) -> ActionReply:
-        """Send an action request to the body and return the reply."""
-        return await self.send_fn(action)
+    async def send_action(self, action_type: str, payload: dict) -> ActionReply:
+        """Send an action request to the body and return the reply.
 
-    async def execute_with_handling(
-        self,
-        action: DesktopAction,
-    ) -> tuple[str, str]:
-        """Execute an action with full reply handling.
+        Args:
+            action_type: Type of desktop action (click, type_text, key, observe, open_app)
+            payload: Action-specific parameters
 
-        Returns (outcome, reason) where outcome is one of:
-        - "ok": action succeeded
-        - "denied": action was denied (will not be retried)
-        - "needs_approval": waiting for user approval
-        - "failed": action failed after retries
-        - "stopped": task ended by emergency stop
+        Returns:
+            ActionReply with status and reason.
         """
-        # Never retry an action that was previously denied
-        action_key = f"{action.action_type}:{action.payload}"
+        task_id = f"task-{uuid.uuid4().hex[:8]}"
+
+        # Check if this action was previously denied - never retry
+        action_key = f"{action_type}:{payload}"
         if action_key in self.denied_actions:
-            return (
-                "denied",
-                f"action {action.action_type} was previously denied and will not be retried",
-            )
+            return ActionReply(status="denied", reason="action previously denied")
+
+        # Request lease from body before any desktop action
+        lease_granted = await self.send_lease_request(task_id)
+        if not lease_granted:
+            return ActionReply(status="denied", reason="no valid desktop lease")
 
         retries = 0
         while retries <= self.max_retries:
-            reply = await self.send_fn(action)
+            reply = await self.send_fn(
+                DesktopAction(task_id=task_id, action_type=action_type, payload=payload)
+            )
 
             if reply.status == "ok":
-                return ("ok", reply.reason)
+                return reply
 
             if reply.status == "denied":
                 # Never retry a denied action in another form
-                self.denied_actions.add(action_key)
-                return ("denied", reply.reason)
+                self.denied_actions.add(f"{action_type}:{payload}")
+                return reply
 
             if reply.status == "needs_approval":
-                # Wait for user approval (handled on the body side)
-                return ("needs_approval", reply.reason)
+                return reply
 
             if reply.status == "stopped":
-                # Emergency stop - end the task
-                return ("stopped", reply.reason)
+                return reply
 
             if reply.status == "failed":
                 retries += 1
                 if retries > self.max_retries:
-                    return ("failed", reply.reason)
-                # Brief backoff before retry
+                    return reply
                 await asyncio.sleep(0.1 * retries)
                 continue
 
             # Unknown status - treat as failed
             retries += 1
             if retries > self.max_retries:
-                return ("failed", f"unknown status: {reply.status}")
+                return reply
 
-        return ("failed", "max retries exceeded")
+        return reply

@@ -63,6 +63,21 @@ class ApprovalNeeded(BridgeMessage):
     action: str
 
 
+class LeaseRequest(BridgeMessage):
+    """Brain requests a desktop lease."""
+
+    type: Literal["lease_request"] = "lease_request"
+    task_id: str
+
+
+class LeaseGranted(BridgeMessage):
+    """Body grants a desktop lease."""
+
+    type: Literal["lease_granted"] = "lease_granted"
+    task_id: str
+    expiry: str
+
+
 class LeaseGranted(BridgeMessage):
     """Body grants a desktop lease."""
 
@@ -135,7 +150,7 @@ class BargeIn(BridgeMessage):
 # Union of all message types for parsing
 AnyBridgeMessage = (
     Hello | Ping | Pong | ActionRequest | ActionResult | ApprovalNeeded
-    | LeaseGranted | LeaseRevoked | Stop | Event
+    | LeaseGranted | LeaseRevoked | LeaseRequest | Stop | Event
     | AudioChunk | AudioPlayback | AudioPlaybackDone | BargeIn
 )
 
@@ -155,6 +170,8 @@ def parse_message(data: dict) -> AnyBridgeMessage:
         return ActionResult(**data)
     if msg_type == "approval_needed":
         return ApprovalNeeded(**data)
+    if msg_type == "lease_request":
+        return LeaseRequest(**data)
     if msg_type == "lease_granted":
         return LeaseGranted(**data)
     if msg_type == "lease_revoked":

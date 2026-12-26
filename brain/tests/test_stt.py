@@ -10,7 +10,7 @@ def test_stt_init_defaults():
     stt = STT()
     assert stt.model_size == "tiny"
     assert stt.device == "cpu"
-    assert stt.compute_type == "int8"
+    assert stt.compute_type == "float32"
     assert stt.language is None
 
 

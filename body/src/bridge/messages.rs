@@ -12,6 +12,7 @@ pub enum BridgeMessage {
     ActionRequest(ActionRequest),
     ActionResult(ActionResult),
     ApprovalNeeded(ApprovalNeeded),
+    LeaseRequest(LeaseRequest),
     LeaseGranted(LeaseGranted),
     LeaseRevoked(LeaseRevoked),
     Stop(Stop),
@@ -66,6 +67,11 @@ pub enum ActionStatus {
 pub struct ApprovalNeeded {
     pub task_id: String,
     pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LeaseRequest {
+    pub task_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

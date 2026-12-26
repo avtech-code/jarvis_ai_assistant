@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from jarvis.agents.desktop import DesktopAgent, DesktopAction, ActionReply
+from jarvis.agents.desktop import DesktopAgent, ActionReply
 
 
 async def _make_agent(replies):
@@ -19,7 +19,10 @@ async def _make_agent(replies):
         except StopIteration:
             return ActionReply(status="failed", reason="no more replies")
 
-    return DesktopAgent(send_fn=send_fn)
+    async def send_lease_request(task_id: str) -> bool:
+        return True
+
+    return DesktopAgent(send_fn=send_fn, send_lease_request=send_lease_request)
 
 
 @pytest.mark.asyncio
@@ -28,10 +31,9 @@ async def test_ok_reply_continues():
     agent = await _make_agent([
         ActionReply(status="ok", reason="click performed"),
     ])
-    action = DesktopAction(task_id="t1", action_type="click", payload={"x": 100, "y": 200})
-    outcome, reason = await agent.execute_with_handling(action)
-    assert outcome == "ok"
-    assert reason == "click performed"
+    result = await agent.send_action("click", {"x": 100, "y": 200})
+    assert result.status == "ok"
+    assert result.reason == "click performed"
 
 
 @pytest.mark.asyncio
@@ -40,19 +42,16 @@ async def test_denied_is_not_retried():
     agent = await _make_agent([
         ActionReply(status="denied", reason="action blocked by policy"),
     ])
-    action = DesktopAction(task_id="t1", action_type="pay", payload={"amount": 100})
-    outcome, reason = await agent.execute_with_handling(action)
-    assert outcome == "denied"
-    assert "blocked" in reason
+    result = await agent.send_action("pay", {"amount": 100})
+    assert result.status == "denied"
+    assert "blocked" in result.reason
 
     # Same action should be denied immediately without sending again
     agent2 = await _make_agent([])  # no replies - should not be called
-    action2 = DesktopAction(task_id="t1", action_type="pay", payload={"amount": 100})
-    # Manually add to denied_actions to simulate previous denial
     agent2.denied_actions.add("pay:{'amount': 100}")
-    outcome2, reason2 = await agent2.execute_with_handling(action2)
-    assert outcome2 == "denied"
-    assert "previously denied" in reason2
+    result2 = await agent2.send_action("pay", {"amount": 100})
+    assert result2.status == "denied"
+    assert "previously denied" in result2.reason
 
 
 @pytest.mark.asyncio
@@ -61,10 +60,9 @@ async def test_needs_approval_waits():
     agent = await _make_agent([
         ActionReply(status="needs_approval", reason="user approval required"),
     ])
-    action = DesktopAction(task_id="t1", action_type="send", payload={"message": "hello"})
-    outcome, reason = await agent.execute_with_handling(action)
-    assert outcome == "needs_approval"
-    assert "approval" in reason
+    result = await agent.send_action("send", {"message": "hello"})
+    assert result.status == "needs_approval"
+    assert "approval" in result.reason
 
 
 @pytest.mark.asyncio
@@ -75,9 +73,8 @@ async def test_failed_retries_then_fails():
         ActionReply(status="failed", reason="temporary error"),
         ActionReply(status="failed", reason="temporary error"),
     ])
-    action = DesktopAction(task_id="t1", action_type="click", payload={"x": 1, "y": 2})
-    outcome, reason = await agent.execute_with_handling(action)
-    assert outcome == "failed"
+    result = await agent.send_action("click", {"x": 1, "y": 2})
+    assert result.status == "failed"
 
 
 @pytest.mark.asyncio
@@ -87,10 +84,9 @@ async def test_failed_then_succeeds_on_retry():
         ActionReply(status="failed", reason="temporary error"),
         ActionReply(status="ok", reason="succeeded on retry"),
     ])
-    action = DesktopAction(task_id="t1", action_type="click", payload={"x": 1, "y": 2})
-    outcome, reason = await agent.execute_with_handling(action)
-    assert outcome == "ok"
-    assert reason == "succeeded on retry"
+    result = await agent.send_action("click", {"x": 1, "y": 2})
+    assert result.status == "ok"
+    assert result.reason == "succeeded on retry"
 
 
 @pytest.mark.asyncio
@@ -99,10 +95,9 @@ async def test_stopped_ends_task():
     agent = await _make_agent([
         ActionReply(status="stopped", reason="emergency stop pressed"),
     ])
-    action = DesktopAction(task_id="t1", action_type="type", payload={"text": "hello"})
-    outcome, reason = await agent.execute_with_handling(action)
-    assert outcome == "stopped"
-    assert "emergency stop" in reason
+    result = await agent.send_action("type", {"text": "hello"})
+    assert result.status == "stopped"
+    assert "emergency stop" in result.reason
 
 
 @pytest.mark.asyncio
@@ -113,14 +108,12 @@ async def test_denied_action_different_payload_not_blocked():
         ActionReply(status="ok", reason="user file deleted"),
     ])
     # First action denied
-    action1 = DesktopAction(task_id="t1", action_type="delete", payload={"path": "/system/file"})
-    outcome1, _ = await agent.execute_with_handling(action1)
-    assert outcome1 == "denied"
+    result1 = await agent.send_action("delete", {"path": "/system/file"})
+    assert result1.status == "denied"
 
     # Different payload - should be allowed (different action key)
-    action2 = DesktopAction(task_id="t1", action_type="delete", payload={"path": "/user/file"})
-    outcome2, _ = await agent.execute_with_handling(action2)
-    assert outcome2 == "ok"
+    result2 = await agent.send_action("delete", {"path": "/user/file"})
+    assert result2.status == "ok"
 
 
 @pytest.mark.asyncio
@@ -137,21 +130,21 @@ async def test_desktop_agent_multiple_statuses():
     agent = await _make_agent(replies)
 
     # ok
-    o, _ = await agent.execute_with_handling(DesktopAction("t1", "read", {}))
-    assert o == "ok"
+    result = await agent.send_action("read", {})
+    assert result.status == "ok"
 
     # denied
-    o, _ = await agent.execute_with_handling(DesktopAction("t1", "pay", {}))
-    assert o == "denied"
+    result = await agent.send_action("pay", {})
+    assert result.status == "denied"
 
     # needs_approval
-    o, _ = await agent.execute_with_handling(DesktopAction("t1", "send", {}))
-    assert o == "needs_approval"
+    result = await agent.send_action("send", {})
+    assert result.status == "needs_approval"
 
     # failed then ok
-    o, _ = await agent.execute_with_handling(DesktopAction("t1", "click", {}))
-    assert o == "ok"
+    result = await agent.send_action("click", {})
+    assert result.status == "ok"
 
     # stopped
-    o, _ = await agent.execute_with_handling(DesktopAction("t1", "type", {}))
-    assert o == "stopped"
+    result = await agent.send_action("type", {})
+    assert result.status == "stopped"

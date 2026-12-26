@@ -38,6 +38,11 @@ export interface ApprovalNeeded extends BridgeMessage {
   action: string;
 }
 
+export interface LeaseRequest extends BridgeMessage {
+  type: 'lease_request';
+  task_id: string;
+}
+
 export interface LeaseGranted extends BridgeMessage {
   type: 'lease_granted';
   task_id: string;

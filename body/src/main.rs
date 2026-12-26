@@ -97,6 +97,50 @@ async fn main() {
                         stop.activate();
                         lease.revoke();
                     }
+                    BridgeMessage::LeaseRequest(req) => {
+                        let task_id = req.task_id.clone();
+
+                        // Check if any lease is already active
+                        if lease.has_active_lease() {
+                            let _ = send_action_result(
+                                &sender_slot,
+                                &task_id,
+                                "denied",
+                                "lease already active",
+                            ).await;
+                            return;
+                        }
+
+                        // Issue a lease for this task
+                        match lease.issue(task_id.clone(), 300) {
+                            Ok(_) => {
+                                audit.log(
+                                    &format!("lease_granted task_id={}", task_id),
+                                    "desktop lease granted",
+                                );
+                                let _ = send_action_result(
+                                    &sender_slot,
+                                    &task_id,
+                                    "lease_granted",
+                                    "desktop lease granted",
+                                )
+                                .await;
+                            }
+                            Err(e) => {
+                                audit.log(
+                                    &format!("lease_error task_id={}", task_id),
+                                    &e.to_string(),
+                                );
+                                let _ = send_action_result(
+                                    &sender_slot,
+                                    &task_id,
+                                    "denied",
+                                    &format!("lease error: {}", e),
+                                )
+                                .await;
+                            }
+                        }
+                    }
                     BridgeMessage::ActionRequest(req) => {
                         let task_id = req.task_id.clone();
                         let action_type = req.action_type.clone();
@@ -171,7 +215,10 @@ async fn main() {
                             }
                         });
 
-                        // 5. Reply with action_result
+                        // 5. Revoke the lease - only one task may use desktop at a time
+                        lease.revoke();
+
+                        // 6. Reply with action_result
                         match result {
                             Ok(reason) => {
                                 let _ = send_action_result(&sender_slot, &task_id, "ok", &reason).await;
