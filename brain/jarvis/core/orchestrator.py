@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..tasks.background import LimitedLLM
+
 from typing import Optional
 
 from .router import Router, RouteDecision
@@ -31,8 +33,11 @@ class Orchestrator:
         repair_limit: int = 2,
         max_parallel_tasks: int = 2,
         max_parallel_model_requests: int = 1,
+        sandbox=None,
     ) -> None:
         self.agent = agent
+        self.sandbox = sandbox
+        self._model_gate = None
         self.router = router or Router()
         self.verifier = verifier or Verifier()
         self.short_term = short_term or ShortTermMemory()
@@ -133,7 +138,7 @@ class Orchestrator:
         pool = ModelPool(limit=self.max_parallel_model_requests)
         manager = TaskManager(
             pool=pool,
-            max_parallel_tasks=self.max_parallel_tasks,
+            max_parallel_tasks=self.max_parallel_tasks, default_timeout=900.0
         )
 
         async def run_part(part: TaskPart) -> str:
@@ -143,14 +148,11 @@ class Orchestrator:
                 dep_part = next((p for p in plan.parts if p.id == dep_id), None)
                 if dep_part and dep_part.output_file:
                     try:
-                        from ..safety.sandbox import Sandbox
-
-                        sandbox = Sandbox(contract.output_dir if contract else "workspace")
-                        content = sandbox.read(
+                        content = self.sandbox.read(
                             contract.project if contract else "default",
                             dep_part.output_file,
                         )
-                        dep_files[dep_part.output_file] = content
+                        dep_files[dep_part.output_file] = content.decode("utf-8", "replace")
                     except Exception:  # noqa: BLE001
                         dep_files[dep_part.output_file] = ""
 
@@ -168,10 +170,12 @@ class Orchestrator:
             # Create a worker for this part
             from ..agents.worker import Worker
 
+            if self._model_gate is None:
+                self._model_gate = LimitedLLM(self.agent.llm, self.max_parallel_model_requests or 1)
             w = Worker(
-                llm=self.agent.llm,
+                llm=self._model_gate,
                 policy=self.agent.policy,
-                sandbox=self.agent.sandbox if hasattr(self.agent, "sandbox") else None,
+                sandbox=self.sandbox,
                 project=contract.project if contract else "default",
                 contract=contract
                 or Contract(
@@ -180,7 +184,10 @@ class Orchestrator:
                     files={},
                 ),
             )
-            return await w.run_part(part, part_input)
+            output = await w.run_part(part, part_input)
+            if output.startswith("Error"):
+                raise RuntimeError(output)
+            return output
 
         results = await manager.run_plan(plan, run_part)
 

@@ -14,7 +14,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
 # Create bridge secret if it doesn't exist
-DATA_DIR="$ROOT_DIR/data"
+DATA_DIR="$HOME/.jarvis/data"
 SECRET_FILE="$DATA_DIR/bridge_secret"
 mkdir -p "$DATA_DIR"
 if [[ ! -f "$SECRET_FILE" ]]; then
@@ -28,26 +28,6 @@ echo "==> Starting Jarvis (development mode)"
 echo "    Bridge token: [hidden]"
 echo ""
 
-cd "$ROOT_DIR/body"
-cargo run &
-BODY_PID=$!
-
-echo "==> Body PID: $BODY_PID"
-echo ""
-
-# Cleanup on exit
-cleanup() {
-    echo ""
-    echo "==> Stopping Jarvis..."
-    kill $BODY_PID 2>/dev/null || true
-    wait $BODY_PID 2>/dev/null || true
-    echo "==> Stopped."
-}
-trap cleanup INT TERM
-
-# Run brain in the foreground so the user can chat interactively
+echo "Now run this in a second terminal: bash scripts/run_body.sh"
 cd "$ROOT_DIR/brain"
-uv run python -m jarvis.main
-
-# If brain exits, kill body too
-kill $BODY_PID 2>/dev/null || true
+exec uv run python -m jarvis.main

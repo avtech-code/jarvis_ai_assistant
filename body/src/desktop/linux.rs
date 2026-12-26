@@ -95,9 +95,8 @@ impl LinuxDesktop {
         let (decision, reason) = self.gate.evaluate(action_type);
         match decision {
             crate::safety::gate::GateDecision::Ok => Ok(reason),
-            crate::safety::gate::GateDecision::NeedsApproval => {
-                Err(format!("needs_approval: {}", reason))
-            }
+            // main.rs has already asked the user before calling this.
+            crate::safety::gate::GateDecision::NeedsApproval => Ok(reason),
             crate::safety::gate::GateDecision::Denied => {
                 Err(format!("denied: {}", reason))
             }

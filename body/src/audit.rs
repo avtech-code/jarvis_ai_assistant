@@ -39,6 +39,9 @@ pub struct AuditLogger {
 impl AuditLogger {
     /// Create a new audit logger that appends to `log_path`.
     pub fn new(log_path: &Path) -> std::io::Result<Self> {
+        if let Some(dir) = log_path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
         let file = OpenOptions::new()
             .create(true)
             .append(true)

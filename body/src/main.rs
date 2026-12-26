@@ -163,12 +163,18 @@ async fn main() {
                                 return;
                             }
                             crate::safety::gate::GateDecision::NeedsApproval => {
-                                audit.log(
-                                    &format!("action_needs_approval task_id={}", task_id),
-                                    &gate_reason,
-                                );
-                                let _ = send_action_result(&sender_slot, &task_id, "needs_approval", &gate_reason).await;
-                                return;
+                                // Asked here in the body; the brain never supplies the answer.
+                                let question = format!("{:?} {}", action_type, payload);
+                                let answer = tokio::task::spawn_blocking(move || {
+                                    crate::safety::approval::request_approval(&question)
+                                })
+                                .await;
+                                if !matches!(answer, Ok(crate::safety::approval::ApprovalAnswer::Yes)) {
+                                    audit.log("action_refused", &gate_reason);
+                                    lease.revoke();
+                                    let _ = send_action_result(&sender_slot, &task_id, "denied", "user refused").await;
+                                    return;
+                                }
                             }
                             crate::safety::gate::GateDecision::Failed => {
                                 audit.log(
@@ -203,7 +209,7 @@ async fn main() {
 
                         // 3. Execute via desktop
                         let mut desktop_lock = desktop.lock().await;
-                        let result = execute_desktop_action(&mut *desktop_lock, &action_type, &payload);
+                        let result = execute_desktop_action(&mut *desktop_lock, &task_id, &action_type, &payload);
 
                         // 4. Observe after action
                         let _new_state = desktop_lock.observe().unwrap_or_else(|e| {
@@ -255,6 +261,7 @@ fn default_permissions_path() -> PathBuf {
                 candidates.push(grand.join("body/permissions.toml"));
                 if let Some(great_grand) = grand.parent() {
                     candidates.push(great_grand.join("body/permissions.toml"));
+                    candidates.push(great_grand.join("permissions.toml"));
                 }
             }
         }
@@ -282,6 +289,7 @@ async fn send_action_result(
     };
     if let Some(sender) = sender {
         let status_enum = match status {
+            "lease_granted" => crate::bridge::messages::ActionStatus::LeaseGranted,
             "ok" => crate::bridge::messages::ActionStatus::Ok,
             "denied" => crate::bridge::messages::ActionStatus::Denied,
             "needs_approval" => crate::bridge::messages::ActionStatus::NeedsApproval,
@@ -304,6 +312,7 @@ async fn send_action_result(
 /// Execute a desktop action and return the result reason.
 fn execute_desktop_action(
     desktop: &mut Box<dyn DesktopControl>,
+    task_id: &str,
     action_type: &str,
     payload: &Value,
 ) -> Result<String, String> {
@@ -311,15 +320,15 @@ fn execute_desktop_action(
         "click" => {
             let x = payload.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let y = payload.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            desktop.click("unknown", x, y).map(|r| r.reason).map_err(|e| e.to_string())
+            desktop.click(task_id, x, y).map(|r| r.reason).map_err(|e| e.to_string())
         }
         "type_text" => {
             let text = payload.get("text").and_then(|v| v.as_str()).unwrap_or("");
-            desktop.type_text("unknown", text).map(|r| r.reason).map_err(|e| e.to_string())
+            desktop.type_text(task_id, text).map(|r| r.reason).map_err(|e| e.to_string())
         }
         "key" => {
             let keys = payload.get("keys").and_then(|v| v.as_str()).unwrap_or("");
-            desktop.key("unknown", keys).map(|r| r.reason).map_err(|e| e.to_string())
+            desktop.key(task_id, keys).map(|r| r.reason).map_err(|e| e.to_string())
         }
         "observe" => {
             let _state = desktop.observe()?;

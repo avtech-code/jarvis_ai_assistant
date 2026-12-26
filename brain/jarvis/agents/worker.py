@@ -38,7 +38,7 @@ class Worker:
         project: str,
         contract: Contract,
         step_limit: int = 5,
-        time_limit_seconds: float = 30.0,
+        time_limit_seconds: float = 600.0,
     ) -> None:
         self.llm = llm
         self.policy = policy

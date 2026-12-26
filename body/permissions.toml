@@ -37,3 +37,9 @@ default = "needs_approval"
 
 [actions.transfer]
 default = "blocked"
+
+[actions.type_text]
+default = "ask"
+
+[actions.observe]
+default = "safe"

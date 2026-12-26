@@ -13,11 +13,12 @@ class BridgeClient {
 
   connect(): Promise<void> {
     return new Promise((resolve, reject) => {
-      const wsUrl = `ws://localhost:8765?token=${this.token}`;
+      const wsUrl = "ws://127.0.0.1:8765";
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
         this.reconnectAttempts = 0;
+        this.ws?.send(JSON.stringify({ type: "hello", token: this.token }));
         resolve();
       };
 

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from ..tasks.background import in_background
+
+
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 import asyncio
@@ -271,6 +274,8 @@ class AgentBase:
 
     def _prompt_approval(self, tool_name: str, arguments: dict) -> bool:
         """Ask the console for approval (Phase 4 text-only flow)."""
+        if in_background.get():
+            return False  # nobody is there to approve
         try:
             answer = input(
                 f"Approve tool call '{tool_name}' with args {arguments}? (y/n): "

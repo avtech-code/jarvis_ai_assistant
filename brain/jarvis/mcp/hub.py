@@ -17,6 +17,11 @@ class MCPHub:
         """Register an MCP server."""
         self._clients.append(MCPClient(server_name, command))
 
+    async def call(self, name: str, arguments: dict) -> str:
+        server, tool = name.split("__", 1)
+        client = next(c for c in self._clients if c.server_name == server)
+        return await client.call(tool, arguments)
+
     async def connect_all(self) -> list[dict]:
         """Connect to all servers and collect their tools.
 

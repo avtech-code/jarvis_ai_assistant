@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from .tasks.background import Background
+
 import asyncio
+import functools
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -31,7 +35,6 @@ from .bridge.server import BridgeServer, create_token_file
 async def chat_loop() -> None:
     """Run a text chat loop with the user."""
     settings = load_settings()
-    llm = OllamaClient(host=settings.ollama.host)
     policy = load_policy()
     sandbox = Sandbox(settings.workspace.path)
     file_tools, file_tool_schemas = make_file_tools(sandbox)
@@ -39,6 +42,7 @@ async def chat_loop() -> None:
     # Select hardware tier for parallelism limits
     profile = get_profile()
     tier = select_tier(profile)
+    llm = OllamaClient(host=settings.ollama.host, model=tier.llm, timeout=300.0)
     print(f"Hardware tier: {tier.name} (LLM: {tier.llm}, "
           f"max_parallel_tasks: {tier.max_parallel_tasks}, "
           f"max_parallel_model_requests: {tier.max_parallel_model_requests})")
@@ -78,7 +82,7 @@ async def chat_loop() -> None:
             "action_type": action.action_type,
             "payload": action.payload,
         }
-        reply = await bridge_server.send_request(req, timeout=30.0)
+        reply = await bridge_server.send_request(req, timeout=120.0)
         if reply is None:
             return ActionReply(status="failed", reason="no body connected")
         status = reply.get("status", "failed")
@@ -119,8 +123,9 @@ async def chat_loop() -> None:
 
     # Load tools through MCP hub; external tools default to ask
     hub = MCPHub()
-    hub.add_server("files", ["python", "mcp_servers/files_server.py"])
-    hub.add_server("system", ["python", "mcp_servers/system_server.py"])
+    servers = Path(__file__).resolve().parents[2] / "mcp_servers"
+    hub.add_server("files", [sys.executable, str(servers / "files_server.py")])
+    hub.add_server("system", [sys.executable, str(servers / "system_server.py")])
     try:
         mcp_tools = await hub.connect_all()
         for mcp_tool in mcp_tools:
@@ -128,7 +133,9 @@ async def chat_loop() -> None:
             name = func["name"]
             # Mark external MCP tools as ask (default for external tools)
             policy._rules[name] = Permission.ASK
-            all_tools[name] = lambda **kwargs: f"MCP tool {name} not yet connected"
+            all_tools[name] = functools.partial(
+                lambda tool, **kwargs: hub.call(tool, kwargs), name
+            )
             all_tool_schemas[name] = func
     except Exception as exc:  # noqa: BLE001
         print(f"MCP hub unavailable: {exc}")
@@ -170,6 +177,7 @@ async def chat_loop() -> None:
         embeddings=embeddings,
         max_parallel_tasks=tier.max_parallel_tasks,
         max_parallel_model_requests=tier.max_parallel_model_requests,
+        sandbox=sandbox,
     )
 
     # Wire up voice pipeline: wake word → STT → orchestrator → TTS → playback
@@ -183,14 +191,20 @@ async def chat_loop() -> None:
     available_tools = list(all_tools.keys())
     print("Jarvis brain. Type 'quit' to exit, 'voice' for voice mode.\n")
 
+    background = Background(
+        lambda text: orchestrator.handle_request(user_request=text, available_tools=available_tools),
+        limit=tier.max_parallel_model_requests,
+    )
+    print("Background tasks: /bg <request>, /tasks, /cancel <number>\n")
+
     try:
         voice_mode = False
         while True:
             try:
                 if voice_mode:
-                    user_input = input("[voice] ").strip()
+                    user_input = (await asyncio.to_thread(input, "[voice] ")).strip()
                 else:
-                    user_input = input("You: ").strip()
+                    user_input = (await asyncio.to_thread(input, "You: ")).strip()
             except (EOFError, KeyboardInterrupt):
                 print("\nGoodbye.")
                 break
@@ -204,6 +218,18 @@ async def chat_loop() -> None:
             if user_input.lower() == "voice":
                 voice_mode = not voice_mode
                 print(f"[voice mode: {'on' if voice_mode else 'off'}]")
+                continue
+
+            if user_input.startswith("/bg "):
+                print(f"started task {background.start(user_input[4:])}")
+                continue
+            if user_input == "/tasks":
+                print(background.status())
+                continue
+            if user_input.startswith("/cancel "):
+                number = user_input[8:].strip()
+                done = number.isdigit() and background.cancel(int(number))
+                print("cancelled" if done else "no running task with that number")
                 continue
 
             if voice_mode:

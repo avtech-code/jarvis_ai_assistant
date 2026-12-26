@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", content = "data")]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum BridgeMessage {
     Hello(Hello),
     Ping(Ping),
@@ -51,6 +51,8 @@ pub struct ActionResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum ActionStatus {
+    #[serde(rename = "lease_granted")]
+    LeaseGranted,
     #[serde(rename = "ok")]
     Ok,
     #[serde(rename = "denied")]
