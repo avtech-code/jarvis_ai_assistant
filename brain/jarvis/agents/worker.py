@@ -101,7 +101,7 @@ class Worker:
 
             # Handle tool calls (if any)
             if response.tool_calls:
-                messages.append(Message(role="assistant", content=response.text or ""))
+                messages.append(Message(role="assistant", content=response.text or "", tool_calls=response.tool_calls))
                 for tc in response.tool_calls:
                     perm = self.policy.check(tc.name)
                     if perm == Permission.BLOCKED:

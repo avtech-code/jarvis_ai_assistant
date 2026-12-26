@@ -33,9 +33,9 @@ sleep 2
 
 echo "[jarvis] Starting body..."
 if [ -x "$ROOT_DIR/body/target/release/jarvis-body" ]; then
-  JARVIS_BRIDGE_TOKEN="$TOKEN" "$ROOT_DIR/body/target/release/jarvis-body" &
+  JARVIS_BRIDGE_TOKEN="$TOKEN" "$ROOT_DIR/body/target/release/jarvis-body" <&0 &
 else
-  JARVIS_BRIDGE_TOKEN="$TOKEN" cargo run --manifest-path "$ROOT_DIR/body/Cargo.toml" &
+  JARVIS_BRIDGE_TOKEN="$TOKEN" cargo run --manifest-path "$ROOT_DIR/body/Cargo.toml" <&0 &
 fi
 BODY_PID=$!
 

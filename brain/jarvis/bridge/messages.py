@@ -78,14 +78,6 @@ class LeaseGranted(BridgeMessage):
     expiry: str
 
 
-class LeaseGranted(BridgeMessage):
-    """Body grants a desktop lease."""
-
-    type: Literal["lease_granted"] = "lease_granted"
-    task_id: str
-    expiry: str
-
-
 class LeaseRevoked(BridgeMessage):
     """Body revokes a desktop lease."""
 

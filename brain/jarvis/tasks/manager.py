@@ -142,6 +142,13 @@ class TaskManager:
                     running.discard(part_id)
                     del self._tasks[part_id]
 
+        # Parts blocked by a failed dependency still need a result
+        for part_id in dependencies:
+            if part_id not in self._results and part_id not in self._cancelled:
+                self._results[part_id] = TaskResult(
+                    part_id=part_id, status="failed", error="dependency failed"
+                )
+
         # Mark cancelled parts
         for part_id in self._cancelled:
             if part_id not in self._results:

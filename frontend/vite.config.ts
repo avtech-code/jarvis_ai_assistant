@@ -37,6 +37,10 @@ export default defineConfig({
     outDir: '../src-tauri/dist',
     emptyOutDir: true,
     rollupOptions: {
+      input: {
+        main: resolve(__dirname, 'index.html'),
+        panel: resolve(__dirname, 'panel.html'),
+      },
       output: {
         manualChunks: {
           three: ['three'],

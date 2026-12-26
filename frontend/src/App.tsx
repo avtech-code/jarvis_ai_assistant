@@ -139,6 +139,8 @@ function App() {
   const bridgeRef = useRef<BridgeClient | null>(null);
   const logEndRef = useRef<HTMLDivElement | null>(null);
   const micCleanupRef = useRef<(() => void) | null>(null);
+  const micActiveRef = useRef(false); // bridge callbacks must see the current value
+  const taskSeqRef = useRef(0);
 
   // Real FPS measurement via requestAnimationFrame
   useEffect(() => {
@@ -194,18 +196,21 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     const autoConnect = async () => {
+      let token = '';
       try {
+        // Only the Vite dev server provides this; built apps use the saved token.
         const res = await fetch('/api/bridge-token');
-        if (!res.ok) return;
-        const json = await res.json();
-        const token = typeof json.token === 'string' ? json.token.trim() : '';
-        if (!token || cancelled) return;
-        setTokenInput(token);
-        connectWithToken(token);
+        if (res.ok) {
+          const json = await res.json();
+          if (typeof json.token === 'string') token = json.token.trim();
+        }
       } catch {
-        const saved = localStorage.getItem('jarvis_bridge_token');
-        if (saved && !cancelled) connectWithToken(saved);
+        /* fall back to the saved token */
       }
+      token = token || localStorage.getItem('jarvis_bridge_token') || '';
+      if (!token || cancelled) return;
+      setTokenInput(token);
+      connectWithToken(token);
     };
     autoConnect();
     return () => {
@@ -222,6 +227,7 @@ function App() {
     if (micActive) {
       micCleanupRef.current?.();
       micCleanupRef.current = null;
+      micActiveRef.current = false;
       setMicActive(false);
       setFreq({ level: 0, bass: 0, mid: 0, high: 0 });
       setBins(Array(SPECTRUM_BARS).fill(0));
@@ -278,7 +284,11 @@ function App() {
         setFreq({ level, bass, mid, high });
         setBins(nextBins);
         setMetrics((prev) => ({ ...prev, audioLevel: level }));
-        if (level > 12) setState('listening');
+        setState((s) => {
+          if (level > 12 && s === 'idle') return 'listening';
+          if (level <= 6 && s === 'listening') return 'idle';
+          return s;
+        });
       };
 
       sample();
@@ -288,6 +298,7 @@ function App() {
         ctx.close().catch(() => {});
       };
 
+      micActiveRef.current = true;
       setMicActive(true);
       setState('listening');
       pushLog('system', 'Microphone active — orb frequency now reacts to your voice.');
@@ -331,7 +342,7 @@ function App() {
 
     if (msg.type === 'audio_chunk') {
       const level = typeof msg.level === 'number' ? Math.max(0, Math.min(100, msg.level * 100)) : 0;
-      if (!micActive) {
+      if (!micActiveRef.current) {
         setMetrics((prev) => ({ ...prev, audioLevel: level }));
         setFreq({ level, bass: level / 120, mid: level / 100, high: level / 140 });
       }
@@ -403,18 +414,23 @@ function App() {
     localStorage.setItem('jarvis_bridge_token', token);
     const client = new BridgeClient(token);
     client.onMessage(handleBridgeMessage);
+    client.onStatus((online) => {
+      setBridgeOnline(online);
+      setConnectedAt(online ? Date.now() : null);
+      setState(online ? 'idle' : 'disconnected');
+      if (!online) setLeaseActive(null);
+    });
+    bridgeRef.current?.disconnect();
+    bridgeRef.current = client;
 
     client
       .connect()
       .then(() => {
-        bridgeRef.current = client;
-        setBridgeOnline(true);
-        setConnectedAt(Date.now());
         setShowTokenModal(false);
-        setState('idle');
         pushLog('system', 'Connected to ws://127.0.0.1:8765.');
       })
       .catch(() => {
+        if (bridgeRef.current !== client) return; // replaced by a newer attempt
         setBridgeOnline(false);
         setConnectedAt(null);
         setState('disconnected');
@@ -448,7 +464,7 @@ function App() {
     if (raw.startsWith('/bg ')) {
       const label = raw.slice(4).trim();
       if (!label) return;
-      const id = String(tasks.length + 1);
+      const id = String(++taskSeqRef.current);
       setTasks((prev) => [
         ...prev,
         { id, name: label, status: 'queued', progress: null, startedAt: Date.now() },

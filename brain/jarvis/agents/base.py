@@ -98,8 +98,12 @@ class AgentBase:
         tool_schemas: Optional[dict[str, dict]] = None,
         step_limit: int = 10,
         time_limit_seconds: float = 30.0,
+        confirm: Optional[Callable] = None,
+        needs_confirm: Optional[Callable[[str, dict], bool]] = None,
     ) -> None:
         self.llm = llm
+        self.confirm = confirm
+        self.needs_confirm = needs_confirm
         self.policy = policy
         self.tools = tools
         self.tool_schemas = tool_schemas or {}
@@ -175,11 +179,18 @@ class AgentBase:
                             )
                         )
                         continue
-                    if perm != Permission.SAFE:
+                    ask = perm != Permission.SAFE
+                    # A safe tool can still be risky for some arguments
+                    # (e.g. overwriting an existing file).
+                    if not ask and self.needs_confirm is not None:
+                        ask = self.needs_confirm(tc.name, tc.arguments)
+                    if ask:
                         # ASK or NEEDS_APPROVAL: only SAFE runs without approval
                         approved = self._prompt_approval(
                             tc.function.get("name", ""), tc.function.get("arguments", {})
                         )
+                        if inspect.isawaitable(approved):
+                            approved = await approved
                         if not approved:
                             tool_result = f"Tool {tc.function.get('name', tc.name)} not approved by user."
                             messages.append(
@@ -272,10 +283,12 @@ class AgentBase:
                 )
         return schemas
 
-    def _prompt_approval(self, tool_name: str, arguments: dict) -> bool:
+    def _prompt_approval(self, tool_name: str, arguments: dict):
         """Ask the console for approval (Phase 4 text-only flow)."""
         if in_background.get():
             return False  # nobody is there to approve
+        if self.confirm is not None:
+            return self.confirm(f"Approve tool call '{tool_name}' with args {arguments}?")
         try:
             answer = input(
                 f"Approve tool call '{tool_name}' with args {arguments}? (y/n): "

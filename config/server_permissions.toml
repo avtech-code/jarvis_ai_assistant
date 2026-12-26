@@ -1,23 +1,41 @@
-# Policy for brain-side tools. Each tool maps to safe, ask, or blocked.
+# Policy for brain-side tools: safe (no prompt), ask / needs_approval (prompt), blocked.
 # Unknown tools default to ask.
 
+# Read-only: never prompt
 [tools.file_read]
 default = "safe"
-
-[tools.file_write]
-default = "ask"
 
 [tools.file_list]
 default = "safe"
 
+[tools.system_info]
+default = "safe"
+
+[tools.files__file_read]
+default = "safe"
+
+[tools.files__file_list]
+default = "safe"
+
+[tools.system__current_time]
+default = "safe"
+
+[tools.system__system_info]
+default = "safe"
+
+# New files inside the workspace need no prompt; overwriting one still asks.
+[tools.file_write]
+default = "safe"
+
+# The body is the single approval point for desktop actions (body/permissions.toml),
+# so the brain does not ask a second time.
+[tools.desktop_action]
+default = "safe"
+
+# Cannot be undone
 [tools.file_delete]
 default = "needs_approval"
 
-[tools.desktop_action]
-default = "needs_approval"
-
+# Sends data off this machine
 [tools.web_search]
 default = "ask"
-
-[tools.system_info]
-default = "safe"

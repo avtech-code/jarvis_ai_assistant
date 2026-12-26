@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Optional, Callable
-import struct
 
 
 @dataclass
@@ -48,10 +47,10 @@ class WakewordDetector:
             from openwakeword import Model
 
             self._model = Model(
-                wakeword_models=[self.model_path] if self.model_path else None,
-                enable_speex_noise_reduction=True,
+                wakeword_models=[self.model_path] if self.model_path else [],
             )
-        except ImportError:
+        except Exception as exc:  # noqa: BLE001 - missing package or model files
+            print(f"Wake word unavailable: {exc}")
             self._model = None
 
     def detect(self, audio_chunk: bytes) -> WakewordResult:
@@ -75,15 +74,16 @@ class WakewordDetector:
 
         try:
             # openWakeWord expects 16-bit PCM samples
-            num_samples = len(audio_chunk) // 2
-            samples = struct.unpack(f"<{num_samples}h", audio_chunk)
+            import numpy as np
+
+            samples = np.frombuffer(audio_chunk[: len(audio_chunk) // 2 * 2], dtype="<i2")
 
             prediction = self._model.predict(samples)
 
             # openWakeWord returns a dict of wake_word -> confidence scores
             confidence = 0.0
             for key, value in prediction.items():
-                if self.wake_word.lower() in key.lower():
+                if self.wake_word.lower().replace(" ", "_") in key.lower().replace(" ", "_"):
                     confidence = float(value)
                     break
 

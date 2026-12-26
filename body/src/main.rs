@@ -45,10 +45,16 @@ async fn main() {
     // Create the desktop controller
     let mut desktop: Box<dyn DesktopControl> = Box::new(FakeDesktop::new());
 
+    #[allow(unused_mut)]
+    let mut simulated = true;
     #[cfg(target_os = "linux")]
     {
-        if let Ok(ld) = crate::desktop::linux::LinuxDesktop::new(gate.clone(), lease_manager.clone()) {
-            desktop = Box::new(ld);
+        match crate::desktop::linux::LinuxDesktop::new(gate.clone(), lease_manager.clone()) {
+            Ok(ld) => {
+                desktop = Box::new(ld);
+                simulated = false;
+            }
+            Err(e) => eprintln!("WARNING: desktop control is simulated: {}", e),
         }
     }
 
@@ -61,7 +67,16 @@ async fn main() {
     let sender_slot_clone = sender_slot.clone();
 
     // Create the bridge client
-    let token = std::env::var("JARVIS_BRIDGE_TOKEN").unwrap_or_default();
+    // Environment first, then the token file the brain creates.
+    let token = std::env::var("JARVIS_BRIDGE_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .or_else(|| {
+            let home = std::env::var("HOME").ok()?;
+            std::fs::read_to_string(format!("{}/.jarvis/data/bridge_secret", home)).ok()
+        })
+        .map(|t| t.trim().to_string())
+        .unwrap_or_default();
     let config = ClientConfig {
         host: "127.0.0.1".to_string(),
         port: 8765,
@@ -97,8 +112,16 @@ async fn main() {
                         stop.activate();
                         lease.revoke();
                     }
+                    BridgeMessage::Event(event) if event.kind == "resume" => {
+                        stop.reset();
+                    }
                     BridgeMessage::LeaseRequest(req) => {
                         let task_id = req.task_id.clone();
+
+                        if stop.is_stopped() {
+                            let _ = send_action_result(&sender_slot, &task_id, "stopped", "emergency stop").await;
+                            return;
+                        }
 
                         // Check if any lease is already active
                         if lease.has_active_lease() {
@@ -151,14 +174,32 @@ async fn main() {
                             &action_type,
                         );
 
+                        // Never ask about an action that could not run anyway
+                        if stop.is_stopped() {
+                            lease.revoke_for(&task_id);
+                            let _ = send_action_result(&sender_slot, &task_id, "stopped", "emergency stop").await;
+                            return;
+                        }
+                        if !lease.validate(&task_id) {
+                            audit.log(&format!("action_no_lease task_id={}", task_id), "no valid desktop lease");
+                            let _ = send_action_result(&sender_slot, &task_id, "denied", "no valid desktop lease").await;
+                            return;
+                        }
+                        if !matches!(action_type.as_str(), "click" | "type_text" | "key" | "observe") {
+                            lease.revoke_for(&task_id);
+                            let _ = send_action_result(&sender_slot, &task_id, "failed", "unsupported action type").await;
+                            return;
+                        }
+
                         // 1. Check the safety gate
-                        let (gate_decision, gate_reason) = gate.evaluate(&action_type);
+                        let (gate_decision, gate_reason) = gate.evaluate_request(&action_type, &payload);
                         match gate_decision {
                             crate::safety::gate::GateDecision::Denied => {
                                 audit.log(
                                     &format!("action_denied task_id={}", task_id),
                                     &gate_reason,
                                 );
+                                lease.revoke_for(&task_id);
                                 let _ = send_action_result(&sender_slot, &task_id, "denied", &gate_reason).await;
                                 return;
                             }
@@ -171,7 +212,7 @@ async fn main() {
                                 .await;
                                 if !matches!(answer, Ok(crate::safety::approval::ApprovalAnswer::Yes)) {
                                     audit.log("action_refused", &gate_reason);
-                                    lease.revoke();
+                                    lease.revoke_for(&task_id);
                                     let _ = send_action_result(&sender_slot, &task_id, "denied", "user refused").await;
                                     return;
                                 }
@@ -181,6 +222,7 @@ async fn main() {
                                     &format!("action_failed task_id={}", task_id),
                                     &gate_reason,
                                 );
+                                lease.revoke_for(&task_id);
                                 let _ = send_action_result(&sender_slot, &task_id, "failed", &gate_reason).await;
                                 return;
                             }
@@ -189,6 +231,7 @@ async fn main() {
                                     &format!("action_stopped task_id={}", task_id),
                                     &gate_reason,
                                 );
+                                lease.revoke_for(&task_id);
                                 let _ = send_action_result(&sender_slot, &task_id, "stopped", &gate_reason).await;
                                 return;
                             }
@@ -197,13 +240,9 @@ async fn main() {
                             }
                         }
 
-                        // 2. Check the lease
-                        if !lease.validate(&task_id) {
-                            audit.log(
-                                &format!("action_no_lease task_id={}", task_id),
-                                "no valid desktop lease",
-                            );
-                            let _ = send_action_result(&sender_slot, &task_id, "denied", "no valid desktop lease").await;
+                        // 2. Re-check: the lease may have expired or been stopped while asking
+                        if stop.is_stopped() || !lease.validate(&task_id) {
+                            let _ = send_action_result(&sender_slot, &task_id, "stopped", "lease revoked").await;
                             return;
                         }
 
@@ -211,22 +250,13 @@ async fn main() {
                         let mut desktop_lock = desktop.lock().await;
                         let result = execute_desktop_action(&mut *desktop_lock, &task_id, &action_type, &payload);
 
-                        // 4. Observe after action
-                        let _new_state = desktop_lock.observe().unwrap_or_else(|e| {
-                            audit.log("observe_failed", &e);
-                            crate::desktop::DesktopState {
-                                ui_tree: "unknown".to_string(),
-                                screenshot: None,
-                                timestamp: "0".to_string(),
-                            }
-                        });
-
                         // 5. Revoke the lease - only one task may use desktop at a time
-                        lease.revoke();
+                        lease.revoke_for(&task_id);
 
                         // 6. Reply with action_result
                         match result {
                             Ok(reason) => {
+                                let reason = if simulated { format!("SIMULATED (no real desktop): {}", reason) } else { reason };
                                 let _ = send_action_result(&sender_slot, &task_id, "ok", &reason).await;
                             }
                             Err(e) => {
@@ -318,9 +348,11 @@ fn execute_desktop_action(
 ) -> Result<String, String> {
     match action_type {
         "click" => {
-            let x = payload.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            let y = payload.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            desktop.click(task_id, x, y).map(|r| r.reason).map_err(|e| e.to_string())
+            let coord = |name: &str| {
+                payload.get(name).and_then(|v| v.as_i64()).ok_or(format!("click needs integer '{}'", name))
+            };
+            let (x, y) = (coord("x")? as i32, coord("y")? as i32);
+            desktop.click(task_id, x, y).map(|r| r.reason)
         }
         "type_text" => {
             let text = payload.get("text").and_then(|v| v.as_str()).unwrap_or("");
@@ -331,8 +363,8 @@ fn execute_desktop_action(
             desktop.key(task_id, keys).map(|r| r.reason).map_err(|e| e.to_string())
         }
         "observe" => {
-            let _state = desktop.observe()?;
-            Ok("observed".to_string())
+            let state = desktop.observe()?;
+            Ok(format!("observed: {} (screenshot: {:?})", state.ui_tree, state.screenshot))
         }
         _ => Err(format!("unsupported action type: {}", action_type)),
     }

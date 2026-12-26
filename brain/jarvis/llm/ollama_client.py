@@ -39,7 +39,7 @@ class OllamaClient(LLMProvider):
         """Send a chat request to Ollama. Retries once on malformed tool calls."""
         payload: dict = {
             "model": self.model,
-            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "messages": [self._to_wire(m) for m in messages],
             "stream": stream,
         }
         if tools:
@@ -52,6 +52,16 @@ class OllamaClient(LLMProvider):
             return result
 
         return MalformedToolCallError("Failed to parse tool calls after retry")
+
+    @staticmethod
+    def _to_wire(m: Message) -> dict:
+        """Keep tool calls and tool names, or the model repeats the same call."""
+        out: dict = {"role": m.role, "content": m.content}
+        if m.tool_calls:
+            out["tool_calls"] = [{"function": tc.function} for tc in m.tool_calls]
+        if m.role == "tool" and m.name:
+            out["tool_name"] = m.name
+        return out
 
     async def _post_chat(
         self, payload: dict

@@ -1,52 +1,45 @@
-{
-  "productName": "jarvis-body-frontend",
-  "version": "0.1.0",
-  "identifier": "com.jarvis.body-frontend",
-  "build": {
-    "beforeDevCommand": "cd /home/aravinth0606/av-tech/voice_ai_agent/jarvis/frontend && npm run dev",
-    "beforeBuildCommand": "cd /home/aravinth0606/av-tech/voice_ai_agent/jarvis/frontend && npm run build",
-    "devUrl": "http://localhost:5173/index.html",
-    "frontendDist": "dist"
-  },
-  "app": {
-    "windows": [
-      {
-        "label": "jarvis-orb",
-        "title": "Jarvis",
-        "url": "index.html",
-        "width": 220,
-        "height": 220,
-        "resizable": false,
-        "fullscreen": false,
-        "alwaysOnTop": true,
-        "decorations": false,
-        "transparent": true,
-        "skipTaskbar": true,
-        "focus": true,
-        "minimizable": false,
-        "maximizable": false,
-        "closable": true
-      },
-      {
-        "label": "jarvis-panel",
-        "title": "Jarvis Control",
-        "url": "panel.html",
-        "width": 520,
-        "height": 700,
-        "resizable": false,
-        "fullscreen": false,
-        "alwaysOnTop": true,
-        "decorations": true,
-        "transparent": false,
-        "skipTaskbar": false,
-        "focus": false,
-        "minimizable": true,
-        "maximizable": false,
-        "closable": true
-      }
-    ],
-    "security": {
-      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval';"
-    }
-  }
-}
+	
+productName	"jarvis-body-frontend"
+version	"0.1.0"
+identifier	"com.jarvis.body-frontend"
+build	
+beforeDevCommand	"npm run dev"
+beforeBuildCommand	"npm run build"
+devUrl	"http://localhost:5173/index.html"
+frontendDist	"../../src-tauri/dist"
+app	
+windows	
+0	
+label	"jarvis-orb"
+title	"Jarvis"
+url	"index.html"
+width	220
+height	220
+resizable	false
+fullscreen	false
+alwaysOnTop	true
+decorations	false
+transparent	true
+skipTaskbar	true
+focus	true
+minimizable	false
+maximizable	false
+closable	true
+1	
+label	"jarvis-panel"
+title	"Jarvis Control"
+url	"panel.html"
+width	520
+height	700
+resizable	false
+fullscreen	false
+alwaysOnTop	true
+decorations	true
+transparent	false
+skipTaskbar	false
+focus	false
+minimizable	true
+maximizable	false
+closable	true
+security	
+csp	"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:8765"

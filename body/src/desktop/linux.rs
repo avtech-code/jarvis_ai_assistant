@@ -172,7 +172,10 @@ impl LinuxDesktop {
             .duration_since(SystemTime::UNIX_EPOCH)
             .map(|d| d.as_secs().to_string())
             .unwrap_or_else(|_| "0".to_string());
-        let filename = format!("/tmp/jarvis_screenshot_{}.png", timestamp);
+        // One private file, overwritten each time, so screenshots do not pile up in /tmp
+        let _ = timestamp;
+        let dir = std::env::var("XDG_RUNTIME_DIR").ok()?;
+        let filename = format!("{}/jarvis_screenshot.png", dir);
 
         let output = std::process::Command::new("import")
             .args(["-window", "root", &filename])
@@ -202,7 +205,7 @@ impl LinuxDesktop {
 
 impl DesktopControl for LinuxDesktop {
     fn observe(&self) -> Result<DesktopState, String> {
-        Ok(self.state.clone())
+        Self::capture_state() // fresh, not the start-up snapshot
     }
 
     fn click(&mut self, task_id: &str, x: i32, y: i32) -> Result<ActionResult, String> {
@@ -229,7 +232,7 @@ impl DesktopControl for LinuxDesktop {
 
     fn type_text(&mut self, task_id: &str, text: &str) -> Result<ActionResult, String> {
         self.check_lease(task_id)?;
-        self.check_gate("type")?;
+        self.check_gate("type_text")?;
 
         // Type character by character using enigo's key method
         for ch in text.chars() {
@@ -249,6 +252,11 @@ impl DesktopControl for LinuxDesktop {
     fn key(&mut self, task_id: &str, keys: &str) -> Result<ActionResult, String> {
         self.check_lease(task_id)?;
         self.check_gate("key")?;
+
+        // Refuse unknown names instead of pressing their first letter
+        if keys.split('+').any(|p| p.chars().count() != 1 && matches!(parse_key(p), Key::Unicode(_))) {
+            return Err(format!("unknown key: {}", keys));
+        }
 
         // Parse key combinations like "ctrl+c", "enter", "alt+tab"
         let key_parts: Vec<&str> = keys.split('+').collect();

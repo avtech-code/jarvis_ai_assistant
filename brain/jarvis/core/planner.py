@@ -87,11 +87,25 @@ class Planner:
                     text = text[4:].lstrip()
             data = json.loads(text)
             plan = Plan.model_validate(data)
-            if len(plan.parts) == 0:
+            if not self._is_runnable(plan):
                 return self._single_part(request)
             return plan
         except (json.JSONDecodeError, ValidationError, ValueError, KeyError):
             return self._single_part(request)
+
+    @staticmethod
+    def _is_runnable(plan: Plan) -> bool:
+        """Reject empty plans, duplicate ids, unknown or circular dependencies."""
+        deps = {p.id: p.depends_on for p in plan.parts}
+        if not deps or len(deps) != len(plan.parts):
+            return False
+        done: set[str] = set()
+        while len(done) < len(deps):
+            ready = [i for i, d in deps.items() if i not in done and set(d) <= done]
+            if not ready:
+                return False
+            done.update(ready)
+        return True
 
     def _single_part(self, request: str) -> Plan:
         """Return a single-part plan as fallback."""

@@ -55,7 +55,7 @@ class Sandbox:
             if ".." in rel_path.split("/") or ".." in rel_path.split("\\"):
                 raise SandboxError(f"Path traversal in: {rel_path!r}")
         target = (project_dir / rel_path).resolve()
-        if not self._is_within_workspace(target):
+        if target != project_dir and project_dir not in target.parents:
             raise SandboxError(f"Path escapes workspace: {rel_path!r}")
         # Reject symlink escapes: if the resolved target's parent chain
         # passes through a symlink that points outside, realpath already
@@ -72,6 +72,13 @@ class Sandbox:
         project_dir = self._resolve_project(project)
         project_dir.mkdir(parents=True, exist_ok=True)
         return project_dir
+
+    def exists(self, project: str, rel_path: str) -> bool:
+        """True if the path is an existing file inside the project."""
+        try:
+            return self._check_path(self._resolve_project(project), rel_path).is_file()
+        except (SandboxError, OSError, ValueError):
+            return False
 
     def read(self, project: str, rel_path: str) -> bytes:
         """Read a file inside workspace/<project>/."""
@@ -92,7 +99,7 @@ class Sandbox:
         target = self._check_path(project_dir, rel_path)
         if len(content) > self.limits.max_file_size_mb * 1024 * 1024:
             raise SandboxError(f"Content exceeds size cap: {rel_path}")
-        if self._count_files(project_dir) >= self.limits.max_file_count:
+        if not target.exists() and self._count_files(project_dir) >= self.limits.max_file_count:
             raise SandboxError(f"File count cap reached for project: {project}")
 
         lock_key = str(target)

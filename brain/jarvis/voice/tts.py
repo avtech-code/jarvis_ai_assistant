@@ -107,8 +107,8 @@ class TTS:
             from piper import PiperVoice
 
             voice = PiperVoice.load(str(self.voice_path))
-            for audio_bytes in voice.synthesize(text):
-                yield audio_bytes
+            for chunk in voice.synthesize(text):
+                yield getattr(chunk, "audio_int16_bytes", chunk)
         except Exception:  # noqa: BLE001
             return
 

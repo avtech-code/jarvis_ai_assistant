@@ -57,20 +57,18 @@ class DesktopAgent:
         Returns:
             ActionReply with status and reason.
         """
-        task_id = f"task-{uuid.uuid4().hex[:8]}"
-
         # Check if this action was previously denied - never retry
         action_key = f"{action_type}:{payload}"
         if action_key in self.denied_actions:
             return ActionReply(status="denied", reason="action previously denied")
 
-        # Request lease from body before any desktop action
-        lease_granted = await self.send_lease_request(task_id)
-        if not lease_granted:
-            return ActionReply(status="denied", reason="no valid desktop lease")
-
         retries = 0
         while retries <= self.max_retries:
+            # The body revokes the lease after every attempt, so ask each time.
+            task_id = f"task-{uuid.uuid4().hex[:8]}"
+            if not await self.send_lease_request(task_id):
+                return ActionReply(status="denied", reason="no valid desktop lease")
+
             reply = await self.send_fn(
                 DesktopAction(task_id=task_id, action_type=action_type, payload=payload)
             )
@@ -80,7 +78,9 @@ class DesktopAgent:
 
             if reply.status == "denied":
                 # Never retry a denied action in another form
-                self.denied_actions.add(f"{action_type}:{payload}")
+                # A lease problem is temporary, not a refusal of the action.
+                if "lease" not in reply.reason:
+                    self.denied_actions.add(action_key)
                 return reply
 
             if reply.status == "needs_approval":

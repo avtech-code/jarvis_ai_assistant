@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .tasks.background import Background
+from .console import Console
 
 import asyncio
 import functools
@@ -12,7 +13,7 @@ from typing import Callable
 
 from .llm.ollama_client import OllamaClient
 from .safety.permissions import load_policy, Permission
-from .safety.sandbox import Sandbox
+from .safety.sandbox import Sandbox, SandboxLimits
 from .agents.base import AgentBase
 from .agents.files import make_file_tools
 from .agents.desktop import DesktopAgent, DesktopAction, ActionReply
@@ -22,10 +23,7 @@ from .memory.embeddings import Embeddings
 from .memory.short_term import ShortTermMemory
 from .memory.long_term import LongTermMemory
 from .memory.extractor import MemoryExtractor
-from .voice.stt import STT
 from .voice.tts import TTS
-from .voice.wakeword import WakewordDetector
-from .voice.pipeline import VoicePipeline
 from .mcp.hub import MCPHub
 from .system.model_select import select_tier
 from .system.profile import get_profile
@@ -37,7 +35,13 @@ async def chat_loop() -> None:
     """Run a text chat loop with the user."""
     settings = load_settings()
     policy = load_policy()
-    sandbox = Sandbox(settings.workspace.path)
+    root = Path(__file__).resolve().parents[2]
+    workspace = root / settings.workspace.path  # same folder from any start directory
+    sandbox = Sandbox(
+        workspace,
+        SandboxLimits(settings.limits.max_file_size_mb, settings.limits.max_file_count),
+    )
+    console = Console()
     file_tools, file_tool_schemas = make_file_tools(sandbox)
 
     # Select hardware tier for parallelism limits
@@ -97,14 +101,14 @@ async def chat_loop() -> None:
     )
 
     desktop_tool_schema = {
-        "description": "Perform a desktop action (click, type, key, read screen, open app). "
-                       "Requires user approval for sensitive actions.",
+        "description": "Perform a desktop action (click, type, key, observe the screen). "
+                       "The desktop body asks the user before risky actions.",
         "parameters": {
             "type": "object",
             "properties": {
                 "action_type": {
                     "type": "string",
-                    "description": "Type of desktop action: click, type_text, key, observe, open_app, read_screen",
+                    "description": "Type of desktop action: click, type_text, key, observe",
                 },
                 "payload": {
                     "type": "object",
@@ -125,15 +129,15 @@ async def chat_loop() -> None:
     # Load tools through MCP hub; external tools default to ask
     hub = MCPHub()
     servers = Path(__file__).resolve().parents[2] / "mcp_servers"
-    hub.add_server("files", [sys.executable, str(servers / "files_server.py")])
+    hub.add_server("files", [sys.executable, str(servers / "files_server.py"), str(workspace / "default")])
     hub.add_server("system", [sys.executable, str(servers / "system_server.py")])
     try:
         mcp_tools = await hub.connect_all()
         for mcp_tool in mcp_tools:
             func = mcp_tool["function"]
             name = func["name"]
-            # Mark external MCP tools as ask (default for external tools)
-            policy._rules[name] = Permission.ASK
+            # Unlisted external tools ask; rules in server_permissions.toml win
+            policy._rules.setdefault(name, Permission.ASK)
             all_tools[name] = functools.partial(
                 lambda tool, **kwargs: hub.call(tool, kwargs), name
             )
@@ -148,6 +152,9 @@ async def chat_loop() -> None:
         tool_schemas=all_tool_schemas,
         step_limit=10,
         time_limit_seconds=600.0,
+        confirm=console.confirm,
+        needs_confirm=lambda name, args: name == "file_write"
+        and sandbox.exists("default", str(args.get("path", ""))),
     )
 
     # Wire up memory
@@ -156,19 +163,8 @@ async def chat_loop() -> None:
     embeddings = Embeddings(host=settings.ollama.host)
     extractor = MemoryExtractor(long_term, embeddings=embeddings)
 
-    # Wire up voice
-    stt = STT(model_size="tiny", language=None)
+    # Voice output
     tts = TTS(voice_path=None, sample_rate=22050)
-
-    def on_wakeword() -> None:
-        print("\n[Wake word detected: 'Hey Jarvis']")
-
-    wakeword = WakewordDetector(
-        wake_word="hey jarvis",
-        threshold=0.5,
-        sample_rate=16000,
-        on_detected=on_wakeword,
-    )
 
     orchestrator = Orchestrator(
         agent=agent,
@@ -179,14 +175,6 @@ async def chat_loop() -> None:
         max_parallel_tasks=tier.max_parallel_tasks,
         max_parallel_model_requests=tier.max_parallel_model_requests,
         sandbox=sandbox,
-    )
-
-    # Wire up voice pipeline: wake word → STT → orchestrator → TTS → playback
-    pipeline = VoicePipeline(
-        wakeword=wakeword,
-        stt=stt,
-        orchestrator=orchestrator,
-        tts=tts,
     )
 
     available_tools = list(all_tools.keys())
@@ -200,8 +188,16 @@ async def chat_loop() -> None:
 
     # Wire incoming bridge events (frontend chat & background task controls)
     active_bg_tasks: dict[str, asyncio.Task] = {}
+    reply_tasks: set[asyncio.Task] = set()
 
     async def handle_bridge_event(data: dict) -> None:
+        if data.get("type") == "stop":
+            for t in [*reply_tasks, *active_bg_tasks.values()]:
+                t.cancel()
+            await bridge_server.broadcast(
+                {"type": "stop", "reason": str(data.get("reason", "user stop"))}
+            )
+            return
         if data.get("type") != "event":
             return
         kind = data.get("kind")
@@ -224,7 +220,11 @@ async def chat_loop() -> None:
                     {"type": "event", "kind": "chat_reply", "data": {"text": answer}}
                 )
 
-            asyncio.create_task(_reply())
+            # A new command from the user clears an earlier emergency stop
+            await bridge_server.broadcast({"type": "event", "kind": "resume", "data": {}})
+            reply = asyncio.create_task(_reply())
+            reply_tasks.add(reply)
+            reply.add_done_callback(reply_tasks.discard)
 
         elif kind == "bg_start":
             task_id = str(payload.get("id", ""))
@@ -238,6 +238,8 @@ async def chat_loop() -> None:
                     "data": {"id": task_id, "name": text, "progress": 10},
                 }
             )
+
+            await bridge_server.broadcast({"type": "event", "kind": "resume", "data": {}})
 
             async def _run_bg() -> None:
                 ok = True
@@ -288,14 +290,11 @@ async def chat_loop() -> None:
     try:
         voice_mode = False
         while True:
-            try:
-                if voice_mode:
-                    user_input = (await asyncio.to_thread(input, "[voice] ")).strip()
-                else:
-                    user_input = (await asyncio.to_thread(input, "You: ")).strip()
-            except (EOFError, KeyboardInterrupt):
+            line = await console.readline("[voice] " if voice_mode else "You: ")
+            if line is None:
                 print("\nGoodbye.")
                 break
+            user_input = line.strip()
 
             if user_input.lower() in ("quit", "exit", "q"):
                 print("Goodbye.")
@@ -320,23 +319,15 @@ async def chat_loop() -> None:
                 print("cancelled" if done else "no running task with that number")
                 continue
 
+            answer = await orchestrator.handle_request(
+                user_request=user_input,
+                available_tools=available_tools,
+            )
+            print(f"\nJarvis: {answer}\n")
             if voice_mode:
-                # In voice mode, treat input as STT transcription
-                # Run through the full voice pipeline
-                pipeline.process_wake_word(b"\x00\x00" * 100)
-                tts_result = await pipeline.process_audio(
-                    user_input.encode("utf-8")
-                )
-                if tts_result:
-                    print(f"\nJarvis (voice): [TTS audio {len(tts_result.audio_bytes)} bytes]")
-                else:
-                    print("\nJarvis (voice): [no response]")
-            else:
-                answer = await orchestrator.handle_request(
-                    user_request=user_input,
-                    available_tools=available_tools,
-                )
-                print(f"\nJarvis: {answer}\n")
+                # No microphone stream yet: speak the reply to the typed text
+                speech = tts.synthesize(answer)
+                print(f"[TTS audio {len(speech.audio_bytes)} bytes]")
     finally:
         metrics_task.cancel()
         for t in list(active_bg_tasks.values()):

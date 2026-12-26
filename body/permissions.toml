@@ -15,6 +15,8 @@ default = "ask"
 
 [actions.key]
 default = "ask"
+# Navigation keys that cannot send or delete anything run without a prompt.
+safe_keys = ["tab", "shift+tab", "escape", "esc", "up", "down", "left", "right", "pageup", "pagedown", "home", "end"]
 
 [actions.open_app]
 default = "ask"
@@ -40,6 +42,9 @@ default = "blocked"
 
 [actions.type_text]
 default = "ask"
+# Plain text (no Enter, Tab or other control characters) only fills a field.
+# Set to false if the focused app uses single-letter shortcuts.
+safe_plain_text = true
 
 [actions.observe]
 default = "safe"

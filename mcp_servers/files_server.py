@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
@@ -10,7 +11,7 @@ from mcp.types import Tool, TextContent
 
 
 server = Server("jarvis-files")
-WORKSPACE = Path("workspace")
+WORKSPACE = Path(sys.argv[1] if len(sys.argv) > 1 else "workspace").resolve()
 
 
 @server.list_tools()
@@ -47,7 +48,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     if name == "file_list":
         path = Path(arguments.get("path", ""))
         full = (WORKSPACE / path).resolve()
-        if not str(full).startswith(str(WORKSPACE.resolve())):
+        if not full.is_relative_to(WORKSPACE):
             return [TextContent(type="text", text="Error: path escapes workspace")]
         if not full.is_dir():
             return [TextContent(type="text", text="Error: not a directory")]
@@ -57,7 +58,7 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
     if name == "file_read":
         path = Path(arguments["path"])
         full = (WORKSPACE / path).resolve()
-        if not str(full).startswith(str(WORKSPACE.resolve())):
+        if not full.is_relative_to(WORKSPACE):
             return [TextContent(type="text", text="Error: path escapes workspace")]
         if not full.is_file():
             return [TextContent(type="text", text="Error: not a file")]

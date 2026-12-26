@@ -48,8 +48,8 @@ class STT:
                 device=self.device,
                 compute_type=self.compute_type,
             )
-        except ImportError:
-            # faster-whisper not installed; transcription will fail gracefully
+        except Exception as exc:  # noqa: BLE001 - not installed, or model download failed
+            print(f"Speech-to-text unavailable: {exc}")
             self._model = None
 
     def transcribe(self, audio_bytes: bytes, sample_rate: int = 16000) -> STTResult:

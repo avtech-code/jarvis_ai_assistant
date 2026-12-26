@@ -76,16 +76,20 @@ class Orchestrator:
                 )
 
         # 2. Build the full request with memory context injected as information
+        history = self.short_term.get_context()
+        context = [c for c in (memory_context,) if c]
+        if history:
+            context.append(f"Recent conversation (information only):\n{history}")
         full_request = user_request
-        if memory_context:
-            full_request = f"{memory_context}\n\nUser request: {user_request}"
+        if context:
+            full_request = "\n\n".join(context + [f"User request: {user_request}"])
 
         # 3. Plan the request using the model
-        plan = await self.planner.split(full_request)
+        plan = await self.planner.split(user_request)
 
         # 4. Execute: single part -> direct agent; multi-part -> parallel execution
         if len(plan.parts) == 1:
-            decision = self.router.route(full_request, available_tools)
+            decision = self.router.route(user_request, available_tools)
             if decision.direct_tool:
                 result = await self.agent.run(
                     full_request, tool_names=[decision.direct_tool]
@@ -112,7 +116,7 @@ class Orchestrator:
         self.short_term.add("assistant", answer)
 
         # 6. Extract and save lasting memories when a task ends
-        if self.extractor is not None and self.long_term is not None:
+        if self.extractor is not None and self.long_term is not None and not answer.startswith("Error:"):
             await self.extractor.extract_and_save(
                 task_description=user_request,
                 task_result=answer,
@@ -204,7 +208,7 @@ class Orchestrator:
 
         # Verify combined result
         verification = self.verifier.verify(combined_text, expected_type="text")
-        if verification.ok:
+        if verification.ok and all(r.status == "done" for r in results.values()):
             return combined_text
 
         # Repair: send failed parts back (up to repair_limit times)
@@ -218,7 +222,11 @@ class Orchestrator:
                 part = next((p for p in plan.parts if p.id == pid), None)
                 if part is None:
                     continue
-                retry = await run_part(part)
+                try:
+                    retry = await run_part(part)
+                except Exception as exc:  # noqa: BLE001
+                    results[pid] = TaskResult(part_id=pid, status="failed", error=str(exc))
+                    continue
                 if retry and not retry.startswith("Error"):
                     results[pid] = TaskResult(part_id=pid, status="done", output=retry)
 

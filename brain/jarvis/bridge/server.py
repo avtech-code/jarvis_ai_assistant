@@ -7,6 +7,7 @@ correlated by task_id.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import os
 import stat
@@ -68,7 +69,7 @@ class BridgeServer:
         except RuntimeError:
             return False
 
-        return token == expected
+        return isinstance(token, str) and hmac.compare_digest(token.encode(), expected.encode())
 
     async def _handler(self, websocket) -> None:
         """Handle a single client connection."""
@@ -86,6 +87,9 @@ class BridgeServer:
                 try:
                     data = json.loads(message)
                 except json.JSONDecodeError:
+                    continue
+
+                if not isinstance(data, dict):
                     continue
 
                 # If this is a reply to a pending request, resolve the future
