@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+import sys
+
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from jarvis.core.planner import Planner, Plan, TaskPart
 from jarvis.llm.base import LLMProvider, ChatResponse, Message
+from jarvis.tasks.manager import TaskManager
+from jarvis.llm.pool import ModelPool
 
 
 class FakeLLM(LLMProvider):
@@ -73,3 +80,39 @@ async def test_planner_single_part_for_simple_request():
     assert len(plan.parts) == 1
     assert plan.parts[0].id == "main"
     assert plan.parts[0].description == "What is the capital of France?"
+
+
+@pytest.mark.asyncio
+async def test_planner_concurrent_limit():
+    """Max parallel tasks should limit concurrent workers."""
+    from jarvis.tasks.manager import TaskManager
+    from jarvis.llm.pool import ModelPool
+
+    class TrackingManager:
+        """Tracks concurrent task execution."""
+
+        def __init__(self) -> None:
+            self.current = 0
+            self.max_seen = 0
+
+        async def run_part(self, part: TaskPart) -> str:
+            self.current += 1
+            self.max_seen = max(self.max_seen, self.current)
+            await asyncio.sleep(0.05)  # Simulate work
+            self.current -= 1
+            return f"output for {part.id}"
+
+    # Create a manager with limit=2
+    pool = ModelPool(limit=4)
+    manager = TaskManager(pool=pool, max_parallel_tasks=2)
+
+    parts = [
+        TaskPart(id=f"part{i}", description=f"Task {i}", depends_on=[], output_file=f"file{i}.txt")
+        for i in range(5)
+    ]
+    plan = Plan(parts=parts)
+
+    tracking_manager = TrackingManager()
+    results = await manager.run_plan(plan, tracking_manager.run_part)
+
+    assert tracking_manager.max_seen <= 2, f"Max concurrent tasks exceeded: {tracking_manager.max_seen}"

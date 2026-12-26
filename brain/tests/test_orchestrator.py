@@ -71,11 +71,11 @@ async def test_normal_tool_call():
     llm = FakeLLM([
         ChatResponse(
             text="",
-            tool_calls=[ToolCall(id="c1", function={"name": "file_list", arguments={}})],
+            tool_calls=[ToolCall(id="c1", function={"name": "file_list", "arguments": {}})],
         ),
         ChatResponse(
             text="",
-            tool_calls=[ToolCall(id="c2", function={"name": "file_list", arguments={}})],
+            tool_calls=[ToolCall(id="c2", function={"name": "file_list", "arguments": {}})],
         ),
         ChatResponse(text="The files are: a.txt, b.txt"),
     ])
@@ -167,7 +167,7 @@ async def test_step_limit():
     llm = FakeLLM([
         ChatResponse(
             text="",
-            tool_calls=[ToolCall(id=f"c{i}", function={"name": "file_list", arguments={}})],
+            tool_calls=[ToolCall(id=f"c{i}", function={"name": "file_list", "arguments": {}})],
         )
         for i in range(100)
     ])
