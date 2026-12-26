@@ -186,7 +186,32 @@ function App() {
   useEffect(() => {
     return () => {
       micCleanupRef.current?.();
+      bridgeRef.current?.disconnect();
     };
+  }, []);
+
+  // Automatically fetch local bridge token and connect on startup (no manual paste)
+  useEffect(() => {
+    let cancelled = false;
+    const autoConnect = async () => {
+      try {
+        const res = await fetch('/api/bridge-token');
+        if (!res.ok) return;
+        const json = await res.json();
+        const token = typeof json.token === 'string' ? json.token.trim() : '';
+        if (!token || cancelled) return;
+        setTokenInput(token);
+        connectWithToken(token);
+      } catch {
+        const saved = localStorage.getItem('jarvis_bridge_token');
+        if (saved && !cancelled) connectWithToken(saved);
+      }
+    };
+    autoConnect();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const pushLog = (speaker: 'user' | 'jarvis' | 'system', text: string) => {
