@@ -146,7 +146,7 @@ async def chat_loop() -> None:
         tools=all_tools,
         tool_schemas=all_tool_schemas,
         step_limit=10,
-        time_limit_seconds=30.0,
+        time_limit_seconds=600.0,
     )
 
     # Wire up memory
