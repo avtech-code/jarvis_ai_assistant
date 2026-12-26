@@ -1,0 +1,16 @@
+# Jarvis settings. Unknown keys are rejected by config.py.
+
+[ollama]
+host = "127.0.0.1:11434"
+model = "llama3.2:1b"
+
+[bridge]
+port = 8765
+secret = "replace-with-a-secret-generated-at-install"
+
+[workspace]
+path = "./workspace"
+
+[limits]
+max_file_size_mb = 10
+max_file_count = 1000

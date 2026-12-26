@@ -1,0 +1,23 @@
+# Policy for brain-side tools. Each tool maps to safe, ask, or blocked.
+# Unknown tools default to ask.
+
+[tools.file_read]
+default = "safe"
+
+[tools.file_write]
+default = "ask"
+
+[tools.file_list]
+default = "safe"
+
+[tools.file_delete]
+default = "needs_approval"
+
+[tools.desktop_action]
+default = "needs_approval"
+
+[tools.web_search]
+default = "ask"
+
+[tools.system_info]
+default = "safe"

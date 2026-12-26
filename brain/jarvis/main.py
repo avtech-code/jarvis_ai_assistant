@@ -1,0 +1,227 @@
+"""Entry point for the Jarvis brain (Python) - text chat loop."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Callable
+
+from .llm.ollama_client import OllamaClient
+from .safety.permissions import load_policy, Permission
+from .safety.sandbox import Sandbox
+from .agents.base import AgentBase
+from .agents.files import make_file_tools
+from .agents.desktop import DesktopAgent, DesktopAction, ActionReply
+from .core.orchestrator import Orchestrator
+from .config import load_settings
+from .memory.embeddings import Embeddings
+from .memory.short_term import ShortTermMemory
+from .memory.long_term import LongTermMemory
+from .memory.extractor import MemoryExtractor
+from .voice.stt import STT
+from .voice.tts import TTS
+from .voice.wakeword import WakewordDetector
+from .voice.pipeline import VoicePipeline
+from .mcp.hub import MCPHub
+from .system.model_select import select_tier
+from .system.profile import get_profile
+from .bridge.server import BridgeServer, create_token_file
+
+
+async def chat_loop() -> None:
+    """Run a text chat loop with the user."""
+    settings = load_settings()
+    llm = OllamaClient(host=settings.ollama.host)
+    policy = load_policy()
+    sandbox = Sandbox(settings.workspace.path)
+    file_tools, file_tool_schemas = make_file_tools(sandbox)
+
+    # Select hardware tier for parallelism limits
+    profile = get_profile()
+    tier = select_tier(profile)
+    print(f"Hardware tier: {tier.name} (LLM: {tier.llm}, "
+          f"max_parallel_tasks: {tier.max_parallel_tasks}, "
+          f"max_parallel_model_requests: {tier.max_parallel_model_requests})")
+
+    # ---- Bridge server (brain side) ----
+    # Create token file and start the WebSocket server on localhost only.
+    data_dir = Path.home() / ".jarvis" / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    token_path = data_dir / "bridge_secret"
+    token = create_token_file(token_path)
+
+    bridge_server = BridgeServer(
+        host="127.0.0.1",
+        port=8765,
+        token_file=token_path,
+    )
+    await bridge_server.start()
+    print(f"Bridge server listening on 127.0.0.1:8765 (token file: {token_path})")
+
+    # ---- Desktop agent ----
+    # Sends action requests to the body over the bridge and handles replies.
+    desktop_agent = DesktopAgent(
+        send_fn=lambda action: _send_desktop_action(bridge_server, action),
+        max_retries=2,
+    )
+
+    async def _send_desktop_action(action: DesktopAction) -> ActionReply:
+        """Send an ActionRequest to the body and wait for ActionResult."""
+        req = {
+            "type": "action_request",
+            "task_id": action.task_id,
+            "action_type": action.action_type,
+            "payload": action.payload,
+        }
+        reply = await bridge_server.send_request(req, timeout=30.0)
+        if reply is None:
+            return ActionReply(status="failed", reason="no body connected")
+        status = reply.get("status", "failed")
+        reason = reply.get("reason", "no reason")
+        return ActionReply(status=status, reason=reason)
+
+    desktop_tool_schema = {
+        "description": "Perform a desktop action (click, type, key, read screen, open app). "
+                       "Requires user approval for sensitive actions.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action_type": {
+                    "type": "string",
+                    "description": "Type of desktop action: click, type_text, key, observe, open_app, read_screen",
+                },
+                "payload": {
+                    "type": "object",
+                    "description": "Action-specific parameters (e.g., x/y coordinates for click, text to type)",
+                },
+            },
+            "required": ["action_type", "payload"],
+            "additionalProperties": False,
+        },
+    }
+
+    # ---- Collect all tools ----
+    all_tools: dict[str, Callable] = dict(file_tools)
+    all_tool_schemas: dict[str, dict] = dict(file_tool_schemas)
+    all_tools["desktop_action"] = desktop_agent.send_action
+    all_tool_schemas["desktop_action"] = desktop_tool_schema
+
+    # Load tools through MCP hub; external tools default to ask
+    hub = MCPHub()
+    hub.add_server("files", ["python", "mcp_servers/files_server.py"])
+    hub.add_server("system", ["python", "mcp_servers/system_server.py"])
+    try:
+        mcp_tools = await hub.connect_all()
+        for mcp_tool in mcp_tools:
+            func = mcp_tool["function"]
+            name = func["name"]
+            # Mark external MCP tools as ask (default for external tools)
+            policy._rules[name] = Permission.ASK
+            all_tools[name] = lambda **kwargs: f"MCP tool {name} not yet connected"
+            all_tool_schemas[name] = func
+    except Exception as exc:  # noqa: BLE001
+        print(f"MCP hub unavailable: {exc}")
+
+    agent = AgentBase(
+        llm=llm,
+        policy=policy,
+        tools=all_tools,
+        tool_schemas=all_tool_schemas,
+        step_limit=10,
+        time_limit_seconds=30.0,
+    )
+
+    # Wire up memory
+    short_term = ShortTermMemory(max_turns=20)
+    long_term = LongTermMemory(db_path="data/memory.sqlite3")
+    embeddings = Embeddings(host=settings.ollama.host)
+    extractor = MemoryExtractor(long_term, embeddings=embeddings)
+
+    # Wire up voice
+    stt = STT(model_size="tiny", language=None)
+    tts = TTS(voice_path=None, sample_rate=22050)
+
+    def on_wakeword() -> None:
+        print("\n[Wake word detected: 'Hey Jarvis']")
+
+    wakeword = WakewordDetector(
+        wake_word="hey jarvis",
+        threshold=0.5,
+        sample_rate=16000,
+        on_detected=on_wakeword,
+    )
+
+    orchestrator = Orchestrator(
+        agent=agent,
+        short_term=short_term,
+        long_term=long_term,
+        extractor=extractor,
+        embeddings=embeddings,
+        max_parallel_tasks=tier.max_parallel_tasks,
+        max_parallel_model_requests=tier.max_parallel_model_requests,
+    )
+
+    # Wire up voice pipeline: wake word → STT → orchestrator → TTS → playback
+    pipeline = VoicePipeline(
+        wakeword=wakeword,
+        stt=stt,
+        orchestrator=orchestrator,
+        tts=tts,
+    )
+
+    available_tools = list(all_tools.keys())
+    print("Jarvis brain. Type 'quit' to exit, 'voice' for voice mode.\n")
+
+    try:
+        voice_mode = False
+        while True:
+            try:
+                if voice_mode:
+                    user_input = input("[voice] ").strip()
+                else:
+                    user_input = input("You: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print("\nGoodbye.")
+                break
+
+            if user_input.lower() in ("quit", "exit", "q"):
+                print("Goodbye.")
+                break
+            if not user_input:
+                continue
+
+            if user_input.lower() == "voice":
+                voice_mode = not voice_mode
+                print(f"[voice mode: {'on' if voice_mode else 'off'}]")
+                continue
+
+            if voice_mode:
+                # In voice mode, treat input as STT transcription
+                # Run through the full voice pipeline
+                pipeline.process_wake_word(b"\x00\x00" * 100)
+                tts_result = await pipeline.process_audio(
+                    user_input.encode("utf-8")
+                )
+                if tts_result:
+                    print(f"\nJarvis (voice): [TTS audio {len(tts_result.audio_bytes)} bytes]")
+                else:
+                    print("\nJarvis (voice): [no response]")
+            else:
+                answer = await orchestrator.handle_request(
+                    user_request=user_input,
+                    available_tools=available_tools,
+                )
+                print(f"\nJarvis: {answer}\n")
+    finally:
+        await bridge_server.stop()
+        orchestrator.close()
+
+
+def main() -> None:
+    """Print the brain identifier."""
+    print("jarvis brain")
+
+
+if __name__ == "__main__":
+    main()
+    asyncio.run(chat_loop())

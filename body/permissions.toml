@@ -1,0 +1,39 @@
+# The one real policy for desktop actions (body side).
+# Unknown actions default to "ask".
+# Rules per action type. Raw key presses and clicks that could send, delete,
+# pay, submit or transfer need approval. Do not depend on words in the
+# model's own step description.
+
+[actions.read]
+default = "safe"
+
+[actions.click]
+default = "ask"
+
+[actions.type]
+default = "ask"
+
+[actions.key]
+default = "ask"
+
+[actions.open_app]
+default = "ask"
+
+[actions.file_operations]
+default = "ask"
+
+# Raw key presses and clicks that could send, delete, pay, submit, or transfer need approval.
+[actions.send]
+default = "needs_approval"
+
+[actions.delete]
+default = "needs_approval"
+
+[actions.pay]
+default = "blocked"
+
+[actions.submit]
+default = "needs_approval"
+
+[actions.transfer]
+default = "blocked"

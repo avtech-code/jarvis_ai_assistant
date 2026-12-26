@@ -1,0 +1,62 @@
+# Hardware tiers mapping to model choices and parallelism limits.
+# verify this tag exists in the Ollama library before release
+
+[tier.cpu_only]
+# verify this tag exists in the Ollama library before release
+llm = "qwen2.5:0.5b"
+embedding = "nomic-embed-text"
+whisper_size = "tiny"
+piper_voice = "en_US-lessac-medium"
+max_parallel_tasks = 2
+max_parallel_model_requests = 1
+context_tokens = 4096
+min_vram_gb = 0
+min_ram_gb = 0
+
+[tier.low]
+# verify this tag exists in the Ollama library before release
+llm = "qwen2.5:1.5b"
+embedding = "nomic-embed-text"
+whisper_size = "base"
+piper_voice = "en_US-lessac-medium"
+max_parallel_tasks = 3
+max_parallel_model_requests = 2
+context_tokens = 8192
+min_vram_gb = 0
+min_ram_gb = 8
+
+[tier.mid]
+# verify this tag exists in the Ollama library before release
+llm = "qwen2.5:7b"
+embedding = "nomic-embed-text"
+whisper_size = "small"
+piper_voice = "en_US-lessac-medium"
+max_parallel_tasks = 5
+max_parallel_model_requests = 4
+context_tokens = 16384
+min_vram_gb = 6
+min_ram_gb = 16
+
+[tier.high]
+# verify this tag exists in the Ollama library before release
+llm = "qwen2.5:14b"
+embedding = "nomic-embed-text"
+whisper_size = "medium"
+piper_voice = "en_US-lessac-medium"
+max_parallel_tasks = 8
+max_parallel_model_requests = 6
+context_tokens = 32768
+min_vram_gb = 10
+min_ram_gb = 24
+
+[tier.ultra]
+# verify this tag exists in the Ollama library before release
+llm = "qwen2.5:72b"
+embedding = "nomic-embed-text"
+whisper_size = "large"
+piper_voice = "en_US-lessac-medium"
+max_parallel_tasks = 12
+max_parallel_model_requests = 10
+context_tokens = 65536
+min_vram_gb = 20
+min_ram_gb = 32

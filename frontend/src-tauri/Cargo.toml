@@ -1,0 +1,16 @@
+[package]
+name = "jarvis-body-frontend"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+strip = true
+opt-level = 3
+
+[[bin]]
+name = "jarvis-frontend"
+path = "src/main.rs"
