@@ -32,7 +32,7 @@ class Planner:
     def __init__(self, llm=None) -> None:
         self.llm = llm
 
-    def split(self, request: str) -> Plan:
+    async def split(self, request: str) -> Plan:
         """Split a request into parts using the model.
 
         Asks the model to produce a JSON plan, validates it with Pydantic,
@@ -42,17 +42,8 @@ class Planner:
         if self.llm is None:
             return self._single_part(request)
 
-        import asyncio
-
         try:
-            # Try to run the LLM synchronously if there's no running loop
-            try:
-                loop = asyncio.get_running_loop()
-                # We're inside an event loop; can't use run_until_complete
-                return self._single_part(request)
-            except RuntimeError:
-                # No running loop; safe to use asyncio.run
-                response = asyncio.run(self._ask_model(request))
+            response = await self._ask_model(request)
         except Exception:
             return self._single_part(request)
 

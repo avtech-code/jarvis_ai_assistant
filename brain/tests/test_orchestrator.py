@@ -71,7 +71,11 @@ async def test_normal_tool_call():
     llm = FakeLLM([
         ChatResponse(
             text="",
-            tool_calls=[ToolCall(id="c1", function={"name": "file_list", "arguments": {}})],
+            tool_calls=[ToolCall(id="c1", function={"name": "file_list", arguments={}})],
+        ),
+        ChatResponse(
+            text="",
+            tool_calls=[ToolCall(id="c2", function={"name": "file_list", arguments={}})],
         ),
         ChatResponse(text="The files are: a.txt, b.txt"),
     ])
@@ -163,7 +167,7 @@ async def test_step_limit():
     llm = FakeLLM([
         ChatResponse(
             text="",
-            tool_calls=[ToolCall(id=f"c{i}", function={"name": "file_list", "arguments": {}})],
+            tool_calls=[ToolCall(id=f"c{i}", function={"name": "file_list", arguments={}})],
         )
         for i in range(100)
     ])
@@ -182,7 +186,10 @@ async def test_step_limit():
 @pytest.mark.asyncio
 async def test_orchestrator_returns_text_when_no_tools_needed():
     """When no tool is needed, the model's text answer is returned directly."""
-    llm = FakeLLM([ChatResponse(text="Hello from the fake LLM!")])
+    llm = FakeLLM([
+        ChatResponse(text="Hello from the fake LLM!"),
+        ChatResponse(text="Hello from the fake LLM!"),
+    ])
     policy = _make_policy()
     agent = AgentBase(llm=llm, policy=policy, tools={}, step_limit=5)
     orchestrator = Orchestrator(agent=agent, router=Router(), verifier=Verifier())

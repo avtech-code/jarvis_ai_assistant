@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from jarvis.core.planner import Planner, Plan, TaskPart
 from jarvis.llm.base import LLMProvider, ChatResponse, Message
 
@@ -28,7 +30,8 @@ class FakeLLM(LLMProvider):
         return ChatResponse(text="I don't know what to say.")
 
 
-def test_planner_model_produces_website_plan():
+@pytest.mark.asyncio
+async def test_planner_model_produces_website_plan():
     """Planner uses the model to split a website request into HTML/CSS/JS parts."""
     plan_json = (
         '{"parts": ['
@@ -39,7 +42,7 @@ def test_planner_model_produces_website_plan():
     )
     llm = FakeLLM([ChatResponse(text=plan_json)])
     planner = Planner(llm=llm)
-    plan = planner.split("make a small website")
+    plan = await planner.split("make a small website")
 
     assert len(plan.parts) == 3
     ids = {p.id for p in plan.parts}
@@ -47,11 +50,12 @@ def test_planner_model_produces_website_plan():
     assert llm.calls == 1
 
 
-def test_planner_single_part_fallback_when_model_fails():
+@pytest.mark.asyncio
+async def test_planner_single_part_fallback_when_model_fails():
     """Planner falls back to a single part when the model cannot produce a valid plan."""
     llm = FakeLLM([ChatResponse(text="not valid json at all")])
     planner = Planner(llm=llm)
-    plan = planner.split("Tell me a joke")
+    plan = await planner.split("Tell me a joke")
 
     assert len(plan.parts) == 1
     assert plan.parts[0].id == "main"
@@ -59,11 +63,12 @@ def test_planner_single_part_fallback_when_model_fails():
     assert plan.parts[0].depends_on == []
 
 
-def test_planner_single_part_for_simple_request():
+@pytest.mark.asyncio
+async def test_planner_single_part_for_simple_request():
     """A simple request that doesn't need splitting returns a single part."""
     llm = FakeLLM([])
     planner = Planner(llm=llm)
-    plan = planner.split("What is the capital of France?")
+    plan = await planner.split("What is the capital of France?")
 
     assert len(plan.parts) == 1
     assert plan.parts[0].id == "main"

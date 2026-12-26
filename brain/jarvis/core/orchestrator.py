@@ -76,7 +76,7 @@ class Orchestrator:
             full_request = f"{memory_context}\n\nUser request: {user_request}"
 
         # 3. Plan the request using the model
-        plan = self.planner.split(full_request)
+        plan = await self.planner.split(full_request)
 
         # 4. Execute: single part -> direct agent; multi-part -> parallel execution
         if len(plan.parts) == 1:
@@ -131,7 +131,10 @@ class Orchestrator:
         from ..tasks.manager import TaskManager, TaskResult
 
         pool = ModelPool(limit=self.max_parallel_model_requests)
-        manager = TaskManager(pool=pool)
+        manager = TaskManager(
+            pool=pool,
+            max_parallel_tasks=self.max_parallel_tasks,
+        )
 
         async def run_part(part: TaskPart) -> str:
             # Build the part's input: description + dependency files

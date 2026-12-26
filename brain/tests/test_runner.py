@@ -2,7 +2,30 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
 from jarvis.safety.runner import CodeRunner, ExecutionResult
+
+
+def _container_available() -> bool:
+    """Check if a container runtime (docker or podman) is available and functional."""
+    for cmd in ["docker", "podman"]:
+        try:
+            result = subprocess.run(
+                [cmd, "info"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if result.returncode == 0:
+                return True
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            continue
+    return False
 
 
 def test_runner_rejects_code_with_network_access():
@@ -27,6 +50,10 @@ def test_runner_rejects_code_with_secret_access():
     assert "secret" in result.error.lower() or "forbidden" in result.error.lower()
 
 
+@pytest.mark.skipif(
+    not _container_available(),
+    reason="Container runtime (docker/podman) not available. Cannot test code execution.",
+)
 def test_runner_executes_safe_code():
     """Safe code should execute successfully."""
     runner = CodeRunner()
@@ -38,6 +65,10 @@ def test_runner_executes_safe_code():
     assert "4" in result.output
 
 
+@pytest.mark.skipif(
+    not _container_available(),
+    reason="Container runtime (docker/podman) not available. Cannot test code execution.",
+)
 def test_runner_has_timeout():
     """Code that runs too long should be terminated."""
     runner = CodeRunner()

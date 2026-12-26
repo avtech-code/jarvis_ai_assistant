@@ -21,14 +21,18 @@ class ExecutionResult:
 
 
 class CodeRunner:
-    """Executes untrusted code in a sandboxed container.
+    """Executes code in a container with no network and no secrets.
 
     Security properties:
-    - No network access (sandbox blocks all sockets)
-    - No secret environment variables (sanitized environment)
+    - No network access (container runs with --network=none)
+    - No secret environment variables
     - No filesystem access outside /tmp workspace
-    - Default timeout prevents denial of service
-    - No sudo/root escalation
+    - Resource limits (memory, CPU, timeout)
+    - Non-root user
+    - No capabilities
+
+    Never falls back to running on the host. If container runtime is not
+    available, raises NotImplementedError.
     """
 
     # Secrets that must never be exposed to executed code
@@ -82,7 +86,7 @@ class CodeRunner:
         language: str = "python",
         timeout_seconds: int | None = None,
     ) -> ExecutionResult:
-        """Run code in a sandboxed container.
+        """Run code in a containerized container.
 
         Args:
             code: Source code to execute.
@@ -106,7 +110,8 @@ class CodeRunner:
 
         timeout = timeout_seconds or self.default_timeout_seconds
 
-        return self._run_in_subprocess(code, timeout)
+        # Run in container - NEVER fall back to host execution
+        return self._run_in_container(code, timeout)
 
     def _scan_code(self, code: str) -> ExecutionResult:
         """Static analysis to reject obviously dangerous code."""
@@ -156,35 +161,52 @@ class CodeRunner:
 
         return ExecutionResult(ok=True, status="ok")
 
-    def _run_in_subprocess(
+    def _run_in_container(
         self, code: str, timeout: int
     ) -> ExecutionResult:
-        """Run code in a subprocess with restricted environment."""
-        # Create a temp directory for the code
+        """Run code in a Docker/Podman container with no network and no secrets.
+
+        Never falls back to running on the host. If container runtime is not
+        available, returns an error.
+        """
+        container_cmd = shutil.which("podman") or shutil.which("docker")
+        if not container_cmd:
+            return ExecutionResult(
+                ok=False,
+                error="Container runtime (podman/docker) not available. Cannot run generated code safely.",
+                status="denied",
+            )
+
         with tempfile.TemporaryDirectory(prefix="jarvis_run_") as tmpdir:
             code_file = Path(tmpdir) / "run.py"
             code_file.write_text(code)
 
-            # Build a clean environment without secrets
-            env = os.environ.copy()
-            for secret_var in self.SECRET_ENV_VARS:
-                env.pop(secret_var, None)
-            # Also clear common secret prefixes
-            for key in list(env.keys()):
-                upper = key.upper()
-                if any(
-                    secret in upper for secret in ("SECRET", "KEY", "TOKEN", "PASS", "CRED")
-                ):
-                    env.pop(key, None)
+            # Build container command
+            cmd = [
+                container_cmd,
+                "run",
+                "--rm",
+                "--read-only",
+                "--network=none",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+                "--memory=128m",
+                "--cpus=0.5",
+                "--user=1000:1000",
+                "-v",
+                f"{tmpdir}:/tmp/work:ro",
+                "python:3.11-slim",
+                "python",
+                "/tmp/work/run.py",
+            ]
 
             try:
                 proc = subprocess.run(
-                    ["python3", str(code_file)],
+                    cmd,
                     capture_output=True,
                     text=True,
                     timeout=timeout,
-                    cwd=tmpdir,
-                    env=env,
+                    env={},  # Empty environment - no secrets
                 )
                 if proc.returncode == 0:
                     return ExecutionResult(

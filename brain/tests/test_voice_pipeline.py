@@ -115,6 +115,7 @@ async def test_voice_pipeline_wake_word_triggers_stt():
 
     fake_llm = FakeLLM([
         ChatResponse(text="The time is 3:15 PM"),
+        ChatResponse(text="The time is 3:15 PM"),
     ])
     policy = _make_policy()
     with tempfile.TemporaryDirectory() as tmp:

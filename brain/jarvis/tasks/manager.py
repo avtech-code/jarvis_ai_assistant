@@ -35,15 +35,23 @@ class TaskManager:
     - Cancel support
     - Error isolation: one failing part does not stop others
     - Model calls go through llm/pool.py for concurrency limiting
+    - max_parallel_tasks limits concurrent task execution
     """
 
-    def __init__(self, pool: ModelPool, default_timeout: float = 60.0) -> None:
+    def __init__(
+        self,
+        pool: ModelPool,
+        max_parallel_tasks: int = 4,
+        default_timeout: float = 60.0,
+    ) -> None:
         self.pool = pool
+        self.max_parallel_tasks = max_parallel_tasks
         self.default_timeout = default_timeout
         self._tasks: Dict[str, asyncio.Task] = {}
         self._results: Dict[str, TaskResult] = {}
         self._cancelled: Set[str] = set()
         self._lock = asyncio.Lock()
+        self._running_semaphore = asyncio.Semaphore(max_parallel_tasks)
 
     async def run_plan(
         self,
@@ -95,14 +103,17 @@ class TaskManager:
                     del self._tasks[part_id]
                 continue
 
-            # Launch ready parts
+            # Launch ready parts (limited by max_parallel_tasks semaphore)
             for part_id in ready:
                 if part_id in self._cancelled:
                     continue
                 part = part_map[part_id]
+                await self._running_semaphore.acquire()
                 running.add(part_id)
                 task = asyncio.create_task(self._run_part(part, part_runner))
                 self._tasks[part_id] = task
+                # Release semaphore when task completes
+                task.add_done_callback(lambda _: self._running_semaphore.release())
 
             # Wait for at least one to complete if there are running tasks
             if running:
