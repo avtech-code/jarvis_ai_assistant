@@ -29,6 +29,7 @@ from .voice.pipeline import VoicePipeline
 from .mcp.hub import MCPHub
 from .system.model_select import select_tier
 from .system.profile import get_profile
+from .system.metrics import collect_metrics
 from .bridge.server import BridgeServer, create_token_file
 
 
@@ -197,6 +198,93 @@ async def chat_loop() -> None:
     )
     print("Background tasks: /bg <request>, /tasks, /cancel <number>\n")
 
+    # Wire incoming bridge events (frontend chat & background task controls)
+    active_bg_tasks: dict[str, asyncio.Task] = {}
+
+    async def handle_bridge_event(data: dict) -> None:
+        if data.get("type") != "event":
+            return
+        kind = data.get("kind")
+        payload = data.get("data") or {}
+
+        if kind == "user_command":
+            text = str(payload.get("text", "")).strip()
+            if not text:
+                return
+
+            async def _reply() -> None:
+                try:
+                    answer = await orchestrator.handle_request(
+                        user_request=text,
+                        available_tools=available_tools,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    answer = f"Error: {exc}"
+                await bridge_server.broadcast(
+                    {"type": "event", "kind": "chat_reply", "data": {"text": answer}}
+                )
+
+            asyncio.create_task(_reply())
+
+        elif kind == "bg_start":
+            task_id = str(payload.get("id", ""))
+            text = str(payload.get("text", "")).strip()
+            if not task_id or not text:
+                return
+            await bridge_server.broadcast(
+                {
+                    "type": "event",
+                    "kind": "task_started",
+                    "data": {"id": task_id, "name": text, "progress": 10},
+                }
+            )
+
+            async def _run_bg() -> None:
+                ok = True
+                try:
+                    answer = await orchestrator.handle_request(
+                        user_request=text,
+                        available_tools=available_tools,
+                    )
+                    await bridge_server.broadcast(
+                        {"type": "event", "kind": "chat_reply", "data": {"text": f"[Task #{task_id}] {answer}"}}
+                    )
+                except asyncio.CancelledError:
+                    ok = False
+                except Exception as exc:  # noqa: BLE001
+                    ok = False
+                    await bridge_server.broadcast(
+                        {"type": "event", "kind": "chat_reply", "data": {"text": f"[Task #{task_id}] Error: {exc}"}}
+                    )
+                finally:
+                    active_bg_tasks.pop(task_id, None)
+                    await bridge_server.broadcast(
+                        {"type": "event", "kind": "task_done", "data": {"id": task_id, "ok": ok}}
+                    )
+
+            active_bg_tasks[task_id] = asyncio.create_task(_run_bg())
+
+        elif kind == "bg_cancel":
+            task_id = str(payload.get("id", ""))
+            task = active_bg_tasks.pop(task_id, None)
+            if task and not task.done():
+                task.cancel()
+
+    bridge_server.on_message = handle_bridge_event
+
+    async def metrics_loop() -> None:
+        while True:
+            try:
+                metrics = await asyncio.to_thread(collect_metrics)
+                await bridge_server.broadcast(
+                    {"type": "event", "kind": "system_metrics", "data": metrics}
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            await asyncio.sleep(2.0)
+
+    metrics_task = asyncio.create_task(metrics_loop())
+
     try:
         voice_mode = False
         while True:
@@ -250,6 +338,9 @@ async def chat_loop() -> None:
                 )
                 print(f"\nJarvis: {answer}\n")
     finally:
+        metrics_task.cancel()
+        for t in list(active_bg_tasks.values()):
+            t.cancel()
         await bridge_server.stop()
         orchestrator.close()
 

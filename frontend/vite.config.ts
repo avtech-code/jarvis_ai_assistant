@@ -8,6 +8,13 @@ export default defineConfig({
   build: {
     outDir: '../src-tauri/dist',
     emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+        },
+      },
+    },
   },
   resolve: {
     alias: {
