@@ -1,8 +1,11 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { resolve } from 'path';
-import { readFileSync, existsSync } from 'fs';
-import { homedir } from 'os';
+import { dirname, resolve } from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const rootDir = dirname(fileURLToPath(import.meta.url));
 
 function localBridgeTokenPlugin(): Plugin {
   return {
@@ -38,8 +41,8 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       input: {
-        main: resolve(__dirname, 'index.html'),
-        panel: resolve(__dirname, 'panel.html'),
+        main: resolve(rootDir, 'index.html'),
+        panel: resolve(rootDir, 'panel.html'),
       },
       output: {
         manualChunks: {
@@ -50,7 +53,7 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': resolve(__dirname, './src'),
+      '@': resolve(rootDir, './src'),
     },
   },
   server: {
